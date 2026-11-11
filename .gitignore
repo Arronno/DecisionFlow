@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local secrets, documents, and runtime caches
+.env.*
+!.env.example
+uploads/
+.model-cache/

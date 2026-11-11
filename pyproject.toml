@@ -1,0 +1,47 @@
+[project]
+name = "decisionflow"
+version = "0.1.0"
+description = "Evidence-based research and decision support with bounded AI workflows."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+dependencies = [
+    "pydantic>=2.14.3,<3",
+    "pydantic-settings>=2.16.2,<3",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.19,<2",
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.4,<2",
+    "ruff>=0.17.4,<0.18",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src/decisionflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: requires local PostgreSQL or MCP processes",
+    "embeddings: requires the cached local embedding model",
+    "live: explicitly opted-in Gemini smoke tests; consumes quota",
+]

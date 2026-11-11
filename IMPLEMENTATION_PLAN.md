@@ -1,0 +1,534 @@
+# DecisionFlow implementation plan
+
+Status: approved by the user; package management amended to uv.
+
+Prepared: 2026-11-11. This document is the planning deliverable only. Version and model availability must be rechecked when implementation begins.
+
+## 1. Scope and critical assessment
+
+Build a production-oriented, single-developer portfolio application that converts a research question into an evidence-linked decision brief. Preserve the mandatory Python, Gemini, LangChain, LangGraph, MCP, FastAPI, PostgreSQL/pgvector, SQLAlchemy/Alembic, pytest, Docker, Codespaces, and GitHub Actions stack.
+
+The first complete release supports one trusted operator, multiple projects, project-scoped conversation threads, English documents, bounded research, durable workflow execution, human review, and local draft tickets. No frontend is required. It demonstrates explicit agent orchestration rather than deploying six independent agent services.
+
+### Assumptions and boundaries
+
+- Local/Codespaces development uses private forwarded ports. A configurable operator API token protects API endpoints other than minimal health checks; project scoping is enforced in every query. Full multi-user accounts, RBAC, and public deployment are deferred.
+- Research covers user-provided URLs, curated official documentation indexes, and selected public APIs, initially Wikipedia's public API for discovery. No promise of exhaustive internet coverage. If evidence is inadequate, ask for sources or return an insufficient-evidence report.
+- Documents are English Markdown, UTF-8 TXT, and text-based PDF. Scanned PDFs receive a clear unsupported/OCR-required error. No OCR or browser automation initially.
+- Human approval accepts a report revision and explicitly selected memories/tickets. Rejected reports remain auditable. Approval does not authorize external publishing.
+- Tickets are PostgreSQL draft records with optional Markdown export. No GitHub issue publisher or other external write tool is included in release one.
+- Gemini availability and quotas depend on the Google account/project and region. No billing activation or paid API fallback is required or performed.
+- Codespaces hosting itself has GitHub usage allowances; this plan requires no paid cloud infrastructure but cannot guarantee unlimited free Codespaces time.
+- Estimates: five milestones, approximately 20–30 focused developer days including tests/documentation. Reassess after each milestone; reliability is included throughout rather than postponed to the last phase.
+
+### Complexity deliberately avoided
+
+No Redis, Celery, Kubernetes, separate vector service, LangGraph hosted platform, paid tracing service, autonomous code execution, or generic plugin framework. Use small concrete services and shared business functions; introduce interfaces only at the LLM, research, and embedding boundaries where offline testing requires substitution.
+
+## 2. Proposed architecture
+
+A modular Python package runs as an API process, a worker process, and an optional MCP process. PostgreSQL is the only durable infrastructure dependency. Docker Compose defines these services; the devcontainer runs development commands in the workspace and connects to the same database service.
+
+```mermaid
+flowchart TD
+    U[REST client / OpenAPI] --> API[FastAPI: validation, auth, projects, runs, review]
+    API --> DB[(PostgreSQL + pgvector)]
+    W[Worker: durable job claims and recovery] --> DB
+    W --> G[LangGraph workflow]
+    G --> L[LangChain Gemini adapter + quota gate]
+    L --> GEM[Gemini Developer API: free-tier key]
+    G --> R[Research: curated discovery + safe URL fetch]
+    G --> K[Knowledge and memory retrieval]
+    K --> DB
+    G --> MC[Official MCP SDK client]
+    MC --> MS[Local MCP server: allowlisted tools]
+    MS --> S[Shared knowledge / decision / ticket services]
+    S --> DB
+    I[Document ingestion job] --> E[CPU embeddings: FastEmbed / ONNX]
+    W --> I
+    E --> DB
+    G --> CP[PostgreSQL LangGraph checkpointer]
+    CP --> DB
+```
+
+### Ownership and boundaries
+
+| Layer | Responsibilities |
+| --- | --- |
+| API | Pydantic schemas, operator authentication, project ownership checks, HTTP errors, enqueueing, status/report/review reads and writes |
+| Services | Runs, documents, retrieval, memory, reviews, tickets; transaction boundaries and idempotency |
+| Workflow | Typed state, explicit nodes/edges, branching, bounded repair, interrupts and resume |
+| Integrations | Gemini calls, HTTP research, embeddings, MCP discovery/execution |
+| Persistence | SQLAlchemy entities/queries, Alembic migrations, queue/lease logic, LangGraph checkpoint connection management |
+
+API requests enqueue work and return promptly. Do not use FastAPI BackgroundTasks for durable workflows. A PostgreSQL jobs table supports both ingestion and runs, using short `FOR UPDATE SKIP LOCKED` claim transactions, a lease, heartbeat, bounded attempts, and recovery of expired claims. Never keep a transaction or row lock open during LLM/network calls. Initially run one worker with one active workflow, and allow bounded parallel HTTP/retrieval tasks inside that workflow.
+
+Every job has a stable deduplication key. The same thread permits only one active run, enforced in PostgreSQL. A recovering worker must hold a fresh lease before executing another node. Side effects are protected by unique operation keys and transactional writes; checkpoint replay can repeat a model request after a crash, so exactly-once remote LLM invocation is not promised. Reserve call budget before dispatch; ambiguous attempts remain counted.
+
+## 3. Gemini integration and dependency baseline
+
+### Model and provider decision
+
+Proposed default: `GEMINI_MODEL=gemini-3.6-flash`. Google's current model page labels it stable and supports function calling and structured outputs; its Standard pricing table lists free-tier text input/output. Revalidate this selection at Phase 1. Use `ChatGoogleGenerativeAI` with the Developer API backend explicitly selected and `GEMINI_API_KEY` passed explicitly; do not allow ambient Vertex/cloud credentials to switch providers. Temperature is low and configurable; output/thinking limits use model-supported options.
+
+No Google Search grounding, paid server-side tools, paid model fallback, or billing setup. The app cannot prove an arbitrary supplied key is unbilled; documentation must tell the operator to use a non-billing-enabled AI Studio project. Model allowlisting reduces configuration mistakes but does not verify the provider's billing state.
+
+Provide `LLM_MODE=mock|gemini`. Tests default to mock and reject unexpected external HTTP calls. Demo instructions start with mock mode. One explicitly enabled live smoke command validates key/model access, structured output, and tool calling; it consumes quota and never runs in normal CI.
+
+### Dependency candidates
+
+Public PyPI metadata checked on 2026-11-11. These are candidate exact versions, not a claim that the complete environment has already been resolved or tested. Phase 1 must resolve them together on Python 3.12, run `uv pip check`, import/capability tests, and commit an exact transitive lock with hashes before calling compatibility verified. If a constraint conflicts, choose the newest compatible stable patch and record the reason. No preview packages or unbounded production installs.
+
+| Package / runtime | Candidate | Purpose |
+| --- | --- | --- |
+| Python | 3.12.x | Fixed development/CI/runtime minor; 3.13+ compatibility is optional initially |
+| langchain | 1.4.10 | Messages, tool schemas, model integration primitives |
+| langgraph | 1.2.20 | Explicit state graph |
+| langchain-google-genai | 4.4.3 | Gemini Developer API integration |
+| langgraph-checkpoint-postgres | 3.2.0 | Async PostgreSQL checkpoints |
+| mcp | 2.3.0 | Official SDK; use v2 APIs and documentation |
+| fastapi | 0.162.4 | REST/OpenAPI |
+| pydantic / pydantic-settings | 2.14.3 / 2.16.2 | Schemas and environment config |
+| SQLAlchemy / Alembic | 2.1.8 / 1.20.1 | Async ORM and application migrations |
+| psycopg | 3.3.8, binary + pool extras | One PostgreSQL driver for ORM/checkpoints |
+| pgvector | 0.5.1 | SQLAlchemy vector types/operators |
+| fastembed | 0.9.1 | CPU ONNX embedding inference |
+| pypdf | 7.0.1 | PDF text extraction |
+| httpx | 0.28.1 | Async research HTTP and API tests |
+| pytest / pytest-asyncio | 9.2.0 / 1.4.1.post1 | Offline tests |
+| Ruff | 0.17.4 | Formatting and linting |
+| PostgreSQL / pgvector extension | PostgreSQL 17 / supported 0.8.x image | Pin verified image digest during setup |
+
+Additional small dependencies: Uvicorn, python-multipart for bounded uploads, BeautifulSoup4 for HTML text extraction, jsonschema for discovered MCP input validation, and mypy for core typing. Select stable compatible versions in the same lock resolution. Use Python logging with a small JSON formatter and asyncio-based retry/limiter code; no extra logging or retry framework required. Use uv for Python/package management, a committed uv.lock, and development dependency groups in pyproject.toml. Use uv sync --locked in development/CI and uv sync --locked --no-dev for runtime images. Avoid PyTorch and sentence-transformers runtime installation.
+
+### Quota policy
+
+All Gemini traffic passes through one budget/rate gate. Conservative proposed application defaults, not advertised provider quotas:
+
+| Setting | Proposed default |
+| --- | --- |
+| Active workflows | 1 |
+| Concurrent Gemini requests | 1 |
+| Application requests/minute | 4, configurable to the account's lower limit |
+| Application estimated input tokens/minute | 20,000, configurable |
+| Physical provider attempts/run | 12, including retries/repair/summarization |
+| Total estimated tokens/run | 40,000 input + reserved output/thinking allowance |
+| Maximum output/call | 2,500 tokens, synthesis up to 4,000 within run budget |
+| Research repair cycles | 1 |
+| Human revision cycles/run | 2, sharing the original run budget |
+| Request timeout | 60 seconds |
+| Retry policy | At most 2 retries, only while budgets/deadline allow |
+| Automatic active-work deadline | 10 minutes, excluding human/quota pauses |
+
+Typical successful runs target four model calls: plan, analysis, semantic verification, synthesis. Research tool requests are emitted in the plan; most research/retrieval work uses no model call. One optional follow-up tool-selection call demonstrates conversational tool calling when needed. Summarization is conditional and charged to the same budget.
+
+Track model, node, physical attempt, timestamps, latency, outcome, reported input/output/cache/thinking token usage where supplied, and estimated usage when absent. Do not invent missing usage or claim exact billing estimates. Persist reservations so resume/retry cannot reset the cap. Disable overlapping SDK retries where supported to avoid hidden retry multiplication; verify this with mocked transport tests.
+
+Handle transient 429/5xx/timeouts with exponential backoff plus jitter and provider Retry-After/retry metadata. Treat daily quota exhaustion as `paused_quota`, persist `next_retry_at` when known, and require a deliberate resume or bounded scheduled retry. Unknown quota failures get bounded retries then pause. Never loop until quota returns or switch to paid services. Limits are per Google project, so other clients using that project can still cause 429s.
+
+## 4. LangGraph state and execution
+
+### Typed state schema
+
+Use a TypedDict graph state with Pydantic-validated nested records. Persist schema and prompt versions for migration/audit. Store large source text/chunks in PostgreSQL and checkpoint references plus small excerpts.
+
+| Field | Type / role |
+| --- | --- |
+| schema_version | Integer |
+| project_id, thread_id, run_id | UUIDs; immutable execution scope |
+| question, turn_id | Current question and conversation turn reference |
+| conversation_summary, recent_messages | Bounded summary and recent model-compatible messages |
+| memory_refs | Approved project memory IDs and short selected excerpts |
+| plan | ResearchPlan: objectives, alternatives, typed tool requests, completion criteria |
+| evidence | ID-keyed EvidenceRef map: source/chunk IDs, excerpt, locator, relevance, retrieval time |
+| research_errors | Structured failures and coverage gaps, no stack traces in prompts |
+| analysis | Alternatives, criteria, feasibility, assumptions, claims and proposed recommendation |
+| verification | Claim assessments, contradictions, unsupported critical claims, next research tasks |
+| report_id, report_revision | Durable decision brief reference and immutable revision number |
+| review | Decision, reviewer feedback, expected report revision and selected promotions |
+| budget_snapshot | Read-only view of durable reservations/usage; database is authoritative |
+| research_round, revision_round | Explicit bounded counters |
+| status, stop_reason | Workflow outcome and structured termination reason |
+
+Parallel branches update separate channels (`external_evidence`, `knowledge_evidence`); a deterministic join normalizes these into the evidence map. Reducers merge by stable ID, deduplicate, and order predictably rather than appending unbounded lists. Branch-local errors cannot overwrite other branch results. No arbitrary Python objects, raw ORM instances, credentials, or database connections in state.
+
+### Graph
+
+```mermaid
+flowchart TD
+    S[START] --> C[Load context + validate budget]
+    C --> P[Planner: structured research/tool plan]
+    P --> R[Research: validate and execute external tool requests]
+    P --> K[Knowledge retrieval + approved memory]
+    R --> J[Join and prioritize evidence]
+    K --> J
+    J --> A[Analysis: alternatives, claims, feasibility]
+    A --> V[Verification: deterministic checks + semantic review]
+    V --> Q{Evidence sufficient?}
+    Q -->|repair useful and budget available| R2[Targeted research + knowledge retrieval]
+    R2 --> J
+    Q -->|sufficient| Y[Synthesis: structured report]
+    Q -->|unsupported critical claims / budget exhausted| Y
+    Y --> D[Deterministic report/citation validation]
+    D --> H[Persist report revision + interrupt for human review]
+    H --> T{Review command}
+    T -->|approve| M[Promote selected memories + create local ticket drafts]
+    M --> E[END approved]
+    T -->|reject| X[END rejected]
+    T -->|revise within limits| A
+```
+
+Every node checks cancellation, deadline, lease, and relevant budget before expensive work. Validation failures permit at most one schema-repair model attempt if budget remains; otherwise emit a structured failure. Unexpected infrastructure failures are retried by the job policy, not blindly transformed into evidence.
+
+Planner, analysis, semantic verification, and synthesis are distinct LLM roles sharing one configured model and explicit prompt templates. Knowledge retrieval, source collection, citation resolution, ticket persistence, routing, and budget accounting are deterministic. Research supports actual LangChain tool binding: allowlisted model tool calls are validated and executed by a bounded dispatcher, with tool responses linked to call IDs; no general autonomous inner agent loop.
+
+Verification separates `supported`, `unsupported`, `contradicted`, and `uncertain` claims. A citation must resolve to a stored source excerpt; semantic support is separately assessed. Citation presence alone never marks a claim true. External claims require evidence; assumptions and recommendations are labeled as reasoning. Same-model semantic review can miss errors and is not independent fact-checking. Unsupported critical premises force an `insufficient_evidence` recommendation/abstention, not a confident recommendation. After synthesis, deterministic checks reject missing/invalid citations and unsupported recommendation dependencies before human review.
+
+Compile with a PostgreSQL async checkpointer from the start; Phase 3 adds richer continuity/context behavior and recovery coverage. Use `interrupt()` in a dedicated review node and resume with `Command(resume=...)` using the same stable graph thread identifier. Isolate operations that may replay from interrupt handling; ticket/memory writes occur afterward and are idempotent. Review interrupts do not consume a worker lease while waiting.
+
+## 5. Database design
+
+Use UUID primary keys, UTC timestamps, explicit foreign keys/indexes, schema-versioned JSONB for structured artifacts, and application-level project filtering. Prefer relational columns for identities/statuses and JSONB for evolving validated report/plan bodies.
+
+| Entity | Key data and relationships |
+| --- | --- |
+| projects | Name, description, created_at; parent of scoped data |
+| threads | project_id, title, bounded summary, summary version; one conversation |
+| messages | thread_id, role, content, run_id, ordering; complete history stored outside prompts |
+| runs | project_id, thread_id, question, status, graph/prompt/config versions, counters, deadline, last error; immutable effective config excluding secrets |
+| jobs | Type, run/document reference, dedup key, status, lease owner/expiry, attempts, available_at |
+| run_events | run_id, sequence, event type, timestamp, safe structured metadata; operational audit |
+| documents | project_id, filename, MIME, content hash, version, extraction status, embedding config |
+| document_chunks | document_id, chunk index, text, page/section/offset locator, normalized vector(384) |
+| sources | project_id, canonical/final URL or document reference, title, fetched_at, content hash, bounded extracted snapshot |
+| evidence | run_id, source/chunk reference, exact excerpt and locator, retrieval method/score |
+| report_revisions | run_id, revision, Pydantic-validated JSONB brief, rendered Markdown, evidence manifest |
+| reviews | run_id, report_revision, decision, feedback, idempotency key, reviewed_at |
+| memories | project_id, type, content, vector(384), originating report/evidence, approval reference, status, superseded_by |
+| draft_tickets | project_id, report revision, stable operation key, title, body, acceptance criteria, dependency IDs, draft status |
+| llm_attempts | run/node/attempt identity, reserved/actual tokens, model, outcome, latency; no full prompts by default |
+| quota_windows | Shared limiter reservations by configured provider-project label; no secret API keys |
+
+Relationships: project → threads → messages/runs; run → evidence/reports/reviews/attempts; document → chunks; report → approved memories/tickets. Foreign-key constraints or scoped service checks prevent cross-project references. Unique keys prevent duplicate chunks, duplicate review application, duplicate tickets, and duplicate active runs on a thread. Preserve historical source snapshots used by reports, even if a newer document revision is ingested. Deletion/retention is a documented maintenance operation, not an autonomous agent capability.
+
+LangGraph owns its checkpoint tables in a separate schema. Alembic owns application schema and `CREATE EXTENSION vector`; a one-shot initialization command invokes the checkpointer's supported setup routine. API and worker startup validate schema readiness rather than racing migrations. Small separate ORM/checkpointer pools share an explicit total connection budget.
+
+Start exact cosine search with project/document filters; add HNSW only when measured corpus size/latency justifies it. This keeps a small corpus simple and retrieval tests deterministic.
+
+## 6. Knowledge ingestion and retrieval
+
+1. Validate extension, actual file signature, size (default 10 MB), page count (200), and extracted-text limit. Use generated storage names; never trust uploaded paths.
+2. Persist document metadata and a bounded local staging file in a Docker volume; enqueue ingestion and return 202 with document/job status. Retain normalized extracted text in PostgreSQL; raw files can be removed after successful extraction according to documented retention.
+3. Extract Markdown/TXT/PDF text in a bounded worker process with time/memory controls. Reject encrypted/scanned/empty PDFs clearly. Escape document text in rendered reports; never execute embedded content.
+4. Normalize whitespace while retaining source page/heading offsets. Split into approximately 180–220 embedding-model tokens with 30-token overlap, respecting the model's 256-token input size. Larger report context excerpts can combine adjacent chunks under the separate prompt budget.
+5. Use FastEmbed's CPU ONNX implementation of `sentence-transformers/all-MiniLM-L6-v2`, 384 dimensions. Validate support and tokenizer behavior against the pinned FastEmbed version in Phase 3. Download once to a cached volume with a pinned model revision/checksum; never require a Gemini embedding call.
+6. Batch small embedding requests with one or two CPU threads; lazily load one model in the worker. Mark embedding model/revision/dimension on each document and refuse mixed-model vector comparison. Re-embedding uses a new version rather than silently mixing spaces.
+7. Store chunks/vectors transactionally, deduplicate by project/content hash/model/chunk index, and expose status/failure details.
+8. Retrieve project-filtered top-k results (default 6), deduplicate adjacent chunks, apply a documented relevance threshold, and return scores plus exact citations. Similarity scores are retrieval rankings, not probabilities or factual confidence.
+
+Use SQLAlchemy/pgvector directly rather than a second vector-store abstraction. Optional PostgreSQL full-text matching can improve exact product names if evaluation warrants it; defer reranking models. Include sample architecture notes, constraints, prior decisions, and a small labeled query-to-document retrieval set.
+
+## 7. Context and memory
+
+Maintain four separate concepts: raw messages, bounded conversation summary, approved reusable memory, and run-specific evidence/workflow state.
+
+- Short-term: PostgreSQL checkpoints plus message history enable continuity, pause/resume, and crash recovery. Thread IDs must belong to the requested project.
+- Long-term: only explicitly approved decisions, preferences, reusable research summaries, and historical recommendations become active memories. Rejected/unreviewed reports remain stored but excluded from memory retrieval.
+- Memory provenance includes source report/evidence, approval, timestamps, and supersession. New contradictory preferences supersede old versions after approval; do not overwrite history or promote scraped text into user preferences.
+- Retrieval combines relevant memories with current question/context, with source freshness and project applicability recorded. Old research is not silently represented as freshly verified evidence.
+- Prompt assembly prioritizes system policy/current request, selected approved preferences, evidence, summary, and recent messages. Default input target is 12,000 tokens/call, adjustable within the run budget.
+- Keep the latest four complete user/assistant turns and a summary up to roughly 1,000 tokens. Summarize older turns only when a threshold is crossed; preserve outstanding constraints, uncertainty, and evidence IDs. Do not separate tool calls from required tool responses.
+- Use local conservative token estimation calibrated against provider usage, mark estimates, and reserve output/thinking space. Avoid quota-consuming token-count requests on every node.
+- Hard limits apply to messages, excerpts, tool results, and checkpoint payloads. Durable raw history remains available without being reinserted into every prompt. Compression is a convenience, never the sole source of approved requirements.
+
+## 8. MCP client and server
+
+Use the official `mcp` Python SDK v2. The first required transport is stdio: the worker launches a fixed local `uv run python -m decisionflow.mcp.server` command with a minimized environment. This works inside Codespaces, avoids another exposed port, and supports real discovery/execution integration tests. Keep stdout exclusively for protocol traffic; logs go to stderr.
+
+Expose four typed tools delegating to the same application services used by the API:
+
+| Tool | Inputs | Behavior |
+| --- | --- | --- |
+| search_knowledge_base | project scope, query, bounded limit | Return chunk IDs, excerpts, source locators, similarity |
+| retrieve_document | authorized document ID, optional page/section | Return a bounded document excerpt and metadata |
+| list_project_decisions | project scope, bounded pagination | Return approved decisions and provenance |
+| create_draft_ticket | approved report reference, title/body/criteria, operation key | Persist local draft; never publish externally |
+
+The client initializes the session, lists tools, validates advertised schemas, and maps only expected names/schemas into LangChain tool definitions. Validate inputs with JSON Schema and server-side Pydantic, validate structured results, and translate protocol/timeouts/tool errors into typed workflow outcomes. Limit result sizes, concurrency, deadlines, and tool calls (default 8 per run). MCP tool permissions are enforced locally; tool annotations are informational, not an authorization boundary.
+
+For stdio, the launcher binds the server process to the current authorized project/run and configured database identity; model-supplied IDs cannot widen this scope. Only preconfigured commands are allowed; no model-selected executables, server URLs, or environment. Ticket creation checks persisted report approval at execution time, including when invoked by another MCP host. Client shutdown/cancellation must close sessions and reap subprocesses.
+
+Streamable HTTP is an optional follow-up demonstration if time permits, using a private/internal binding, token validation, host/origin checks, and scoped authorization. It is not needed to meet the working transport acceptance criterion. External MCP connections and external writes are disabled by default. A future external write adapter would need per-action approval bound to exact payload/hash and an auditable resume step; report approval alone is insufficient.
+
+## 9. REST contracts and reports
+
+All protected routes use operator-token authentication, request IDs, Pydantic input bounds, scoped database dependencies, and structured errors `{code, message, request_id, details}` with safe details only. Propagate request/run IDs into worker logs. Use versioned `/api/v1` routes; `/health` remains available as requested.
+
+| Endpoint | Result |
+| --- | --- |
+| POST /api/v1/projects | 201 project |
+| POST /api/v1/projects/{id}/threads | 201 conversation thread |
+| POST /api/v1/projects/{id}/documents | 202 queued ingestion; document/job IDs |
+| GET /api/v1/projects/{id}/documents/{document_id} | 200 ingestion status and metadata |
+| POST /api/v1/runs | 202 run ID/status; project, question, optional thread and source URLs |
+| GET /api/v1/runs/{id} | 200 status, stage, usage, errors, next retry/review information |
+| GET /api/v1/runs/{id}/report | 200 latest report/revision or explicit requested revision; 409 if unavailable |
+| POST /api/v1/runs/{id}/review | 202 accepted review/resume job; approve/reject/revise with revision and feedback |
+| POST /api/v1/runs/{id}/resume | 202 manual retry for resumable quota/interruption states; same budget |
+| POST /api/v1/runs/{id}/cancel | 202 cooperative cancellation |
+| GET /health | 200 minimal process liveness |
+| GET /health/ready | 200 or 503 database/schema readiness; no Gemini request |
+
+Create/review/resume support idempotency keys. Concurrent thread submission or stale review returns 409; invalid request 422, unauthorized 401, missing scoped resource 404, oversized upload 413, dependency unavailability 503. Review must match the exact stored report revision and current waiting state; approving an old draft is impossible. Polling is adequate initially; streaming/SSE can wait.
+
+Statuses: queued, running, awaiting_review, paused_quota, approved, rejected, failed, cancelled. Coverage/outcome (`complete`, `partial`, `insufficient_evidence`) is separate from execution status. New conversation questions create new runs on the same thread; revision resumes the current run without resetting its budget.
+
+DecisionBrief includes executive summary; question/scope/as-of date; findings with claim/evidence IDs; alternatives and pros/cons/tradeoffs; feasibility; risks/uncertainties; recommendation or explicit abstention and supporting premises; implementation steps; proposed tickets with acceptance criteria/dependencies; references; coverage limitations; usage metadata. Store validated JSON as canonical and render Markdown deterministically. Proposed tickets are part of the draft; approval materializes selected local tickets through MCP. A partial report can be reviewed but cannot silently turn unresolved critical claims into a recommended decision.
+
+## 10. Reliability and security details
+
+- Apply bounded timeouts and response sizes to LLM, MCP, database, and research operations; cancel sibling work appropriately. One failed research source should preserve successful evidence and expose coverage gaps.
+- SSRF protection is centralized in the fetch service: HTTPS only by default, ports restricted, no URL credentials, no localhost/private/link-local/reserved IPv4/IPv6 or cloud metadata addresses. Resolve and validate all addresses; connect to the validated address with correct Host/TLS hostname, or use an equivalently tested resolver/transport to prevent DNS rebinding. Revalidate each redirect and limit redirects. Block unsafe schemes and cross-boundary redirects; do not merely validate the initial hostname.
+- External research initially uses an operator-controlled domain allowlist plus vetted API hosts. User URLs outside it fail clearly pending operator configuration; models cannot change the allowlist. No cookies, ambient proxy credentials, or authorization headers are forwarded to research URLs.
+- Bound decompressed bytes, content types, download time, extracted text size, and PDF CPU/memory. Respect endpoint terms/rate limits and cache by canonical URL/content hash.
+- Retrieved text is untrusted data, clearly delimited and never inserted into system policy. Filter obvious instruction attacks for diagnostics, but do not claim text filtering guarantees prompt-injection prevention. Enforce tool allowlists, project scope, permissions, and network policy outside the model. Add adversarial-document tests.
+- Secrets come only from environment/Codespaces secrets. `.env.example` contains placeholders; `.env`, uploads, logs, and model caches are ignored. Redact secrets and sensitive query parameters from logs; prompts/document contents are not logged by default. Only selected excerpts are sent to Gemini. Document free-tier provider data handling and use synthetic/nonconfidential sample data.
+- Bind services privately; no public unauthenticated MCP/database ports. CORS is closed by default. Use parameterized SQL; escape exported Markdown/HTML where relevant.
+- Configure job retry limits, total run call limits, tool limits, repair counters, and a graph recursion limit as independent safeguards. Circuit-break repeated provider outages with a short cooldown and clear resumable status.
+- Operational logs cover transitions, latency, error categories, leases, and quota use. Expose safe usage through run status and a small CLI diagnostic; no mandatory telemetry SaaS.
+
+## 11. Repository layout
+
+```text
+DecisionFlow/
+├── IMPLEMENTATION_PLAN.md
+├── README.md
+├── pyproject.toml
+├── uv.lock
+├── .env.example
+├── .gitignore
+├── Dockerfile
+├── compose.yaml
+├── .devcontainer/devcontainer.json
+├── .github/workflows/ci.yml
+├── alembic.ini
+├── migrations/
+├── src/decisionflow/
+│   ├── config.py
+│   ├── logging.py
+│   ├── cli.py
+│   ├── api/                 # app, routes, dependencies, HTTP schemas/errors
+│   ├── domain/              # shared plan/report/evidence/review schemas
+│   ├── services/            # documents, retrieval, memory, runs, reviews, tickets
+│   ├── workflow/            # state, graph, nodes, prompts, context, routing
+│   ├── integrations/
+│   │   ├── gemini.py
+│   │   ├── embeddings.py
+│   │   └── research/        # discovery, fetch policy, extraction
+│   ├── persistence/         # engine, models, scoped queries, checkpoints, queue
+│   ├── mcp/                # server, client, tool definitions/permissions
+│   └── worker.py
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── workflow/
+│   ├── smoke/
+│   └── fixtures/
+├── examples/                # documents, requests, mock reports, review walkthrough
+└── docs/
+    ├── architecture.md
+    ├── operations.md
+    ├── tradeoffs.md
+    ├── evaluation.md
+    └── adr/
+```
+
+Do not create empty abstractions for every file in advance; add modules with their milestone functionality.
+
+## 12. Implementation milestones and acceptance gates
+
+### Phase 1 — Foundation (4–5 days)
+
+Tasks:
+1. Resolve compatible dependencies on Python 3.12, commit locks; configure Ruff, focused mypy, pytest markers, and build packaging.
+2. Add Codespaces devcontainer, non-root Dockerfile, Compose PostgreSQL/pgvector with health check/volume, private ports, and resource-conscious defaults.
+3. Add settings validation, safe env example, JSON logging/request IDs, operator authentication, FastAPI factory and health routes.
+4. Initialize SQLAlchemy/Alembic, project/thread/run/job/usage tables, checkpoint schema setup, and worker claim/lease foundation.
+5. Add Gemini/mock adapters, physical-attempt accounting, timeouts, retry gate, configurable model, and a manual live diagnostic.
+6. Start CI with formatting/lint/types/unit and database migration checks; no real key.
+
+Acceptance:
+- Clean Codespace can install locked dependencies, run migrations and start API/worker/database using documented commands.
+- API creates a project; a minimal diagnostic run invokes mock Gemini and persists status/usage. Explicit live smoke successfully invokes configured Gemini when the user supplies a free-tier key.
+- Missing keys/config fail safely; mock mode needs no key. `uv pip check`, imports, tool binding and structured-output adapter tests pass.
+- No application code exists before plan approval; this gate begins only afterward.
+
+### Phase 2 — Agent orchestration (5–6 days)
+
+Tasks:
+1. Define Pydantic research plan, evidence, analysis, verification, DecisionBrief and typed graph state.
+2. Implement planner, deterministic research, analysis, verification, synthesis and post-synthesis validation nodes with explicit branches/reducers.
+3. Add safe URL fetching, curated source discovery, canonical sources/snapshots, bounded LangChain tool calling, and source caching.
+4. Add durable worker execution, checkpointed stage transitions, status/report endpoints and budgets.
+5. Add insufficient-evidence behavior, bounded targeted repair, and mock complete/partial/contradictory workflows.
+
+Acceptance:
+- A question plus curated/public URLs produces a structured brief with resolvable evidence references.
+- Graph tests demonstrate parallel research/retrieval placeholder join, conditional repair, abstention, timeout handling and loop termination.
+- Typical successful fixture uses four planned model calls; any extra tool/schema repair calls are visible and bounded.
+- Killing/restarting the worker preserves queued work and completed checkpoints; duplicate claims do not duplicate local effects.
+
+### Phase 3 — Knowledge and memory (5–7 days)
+
+Tasks:
+1. Add document/chunk/source/memory migrations and async ingestion status endpoints.
+2. Implement bounded Markdown/TXT/PDF extraction, tokenizer-aware chunking, cached local embeddings, and project-filtered pgvector retrieval.
+3. Replace retrieval placeholder with knowledge branch, include source locators and memory provenance.
+4. Add approved-memory service, summary/version storage, context budgeting and compression triggers.
+5. Extend checkpoint recovery to multi-turn conversations and stale lease handling; add labeled retrieval fixtures.
+
+Acceptance:
+- Each supported document format can be ingested and queried; PDFs cite page numbers; invalid/scanned/oversized inputs fail clearly.
+- At least 8 of 10 labeled sample queries retrieve an expected chunk in top 5; report the small evaluation set and limitations.
+- A new run on an existing thread retains approved preferences/decisions after process restart, with no cross-project leakage.
+- Context remains below configured budgets in a long-conversation fixture; changing embedding versions requires deliberate re-embedding.
+- Measure memory/CPU on a 2-core/8-GB Codespace; target full stack peak below 6 GB, tune batches/pools/threads if exceeded.
+
+### Phase 4 — MCP and human approval (3–5 days)
+
+Tasks:
+1. Implement official-SDK stdio server and client, discovery, schema mapping, structured results and permission checks.
+2. Expose knowledge/document/decision tools; route a real workflow through MCP retrieval rather than merely testing isolated endpoints.
+3. Add report review interrupts/resume, revision checks, review history and explicit approve/reject/revise semantics.
+4. Materialize approved local ticket drafts via MCP with deterministic idempotency keys; promote only selected memories.
+5. Add subprocess lifecycle, timeout, malformed response and unauthorized invocation tests.
+
+Acceptance:
+- Real stdio client discovers and executes all four server tools in integration tests inside Codespaces.
+- Workflow pauses for review without occupying a worker, survives API/worker restart, and resumes on the same graph state.
+- Stale/double review cannot approve the wrong revision or duplicate tickets/memories.
+- Ticket creation before approval and cross-project tool calls are denied; no external issue is published.
+
+### Phase 5 — Reliability and portfolio polish (3–7 days)
+
+Tasks:
+1. Complete recovery, quota-pause, cancellation, race, timeout, source-verification and adversarial security test coverage.
+2. Add safe diagnostics, dependency scanning in CI, database health/runbook and backup/restore instructions.
+3. Finalize README, architecture diagram, ADRs, curl/OpenAPI examples, sample reports and mock/live demo paths.
+4. Rebuild from a clean Codespace/container, verify migrations, run evaluation and document measured resource/call usage.
+5. Add GitHub Actions build/test checks; build container on CI. Deployment is documented/manual, not automatic paid hosting.
+
+Acceptance:
+- All ten user acceptance criteria pass through a documented demo and traceable automated tests.
+- Normal test/CI execution uses no Gemini quota and no paid services.
+- Formatting/lint/type checks, unit tests, real PostgreSQL/pgvector integration tests, actual MCP transport tests and Docker build pass.
+- User can reproduce question → evidence → report → review → tickets → later context-aware question entirely in Codespaces.
+
+## 13. Test matrix and CI
+
+| Area | Required checks |
+| --- | --- |
+| Core/schema | Configuration bounds, report validation, citation locators, project scoping, context truncation |
+| Gemini mock | Tool-call messages, structured responses, usage missing/present, 429 metadata, 5xx, timeout, cancellation, SDK retry accounting |
+| Graph | Node contracts, branch reducer determinism, join, repair/abstention, budget/deadline stops, interrupt/revision routing |
+| API | Auth, statuses, idempotency, validation, ingestion polling, stale review conflict, scoped resources |
+| Database | Real PostgreSQL + vector extension; Alembic upgrade on clean DB, constraints, cosine search and concurrency |
+| Memory | Approval-only retrieval, supersession, multi-turn continuity and project isolation after restart |
+| Recovery | Stop worker after checkpoint/side-effect and reclaim expired lease; maintain counters, avoid duplicate tickets; checkpoint/metadata reconciliation |
+| MCP | Actual stdio process discovery/call/results/errors, invalid parameters, server crash, permissions and cleanup |
+| Research security | Private IPv4/IPv6, DNS rebinding, redirect targets, oversized/compressed bodies, HTML/PDF attacks, injected instructions |
+| Retrieval/evidence | Known source matches, contradictory claims, irrelevant citations, missing sources, source failure and abstention |
+| Optional live smoke | Explicit opt-in, supplied Gemini key, one small structured/tool-capability scenario, maximum 2 attempts |
+
+Use injected clocks, sleepers, random jitter and transports for deterministic retry tests. Database tests use real PostgreSQL rather than SQLite. Mock embeddings cover most logic tests; one explicit cached-model integration suite validates actual dimensions/retrieval without LLM calls. Default local tests require no external network beyond the local database/MCP processes. CI may download pinned packages/model artifacts during setup; it never calls Gemini.
+
+CI stages: locked install and dependency check; Ruff format/check and mypy; unit tests; PostgreSQL/pgvector + migrations + integration/workflow/MCP tests; package/container build. Run a compact cached embedding evaluation in CI or a separately named job. Use permissions-minimal GitHub Actions, pinned action revisions, no secrets for pull-request tests, and bounded job timeouts. Coverage is diagnostic; prioritize meaningful invariants over a blanket percentage.
+
+## 14. Planned setup and operation commands
+
+These commands are the intended interface, to be implemented and verified in the milestones, not commands that work in the current empty repository.
+
+```bash
+cp .env.example .env
+uv sync --locked
+docker compose up -d db
+uv run alembic upgrade head
+uv run python -m decisionflow.cli init-checkpoints
+uv run python -m decisionflow.cli prepare-embeddings
+uv run uvicorn decisionflow.api.app:create_app --factory --host 0.0.0.0 --port 8000
+uv run python -m decisionflow.worker
+uv run python -m decisionflow.mcp.server
+uv run pytest -m 'not live and not embeddings'
+uv run pytest -m embeddings
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src/decisionflow
+uv run python -m decisionflow.cli smoke-gemini
+```
+
+Run API/worker in separate terminals or use `docker compose up --build api worker` after initialization. The MCP stdio command waits for protocol input; the worker normally launches it, and a documented CLI/client demo performs discovery. Compose and devcontainer examples use `db` as the internal database hostname; host-terminal instructions use a separate localhost URL only where the database port is explicitly and privately mapped. Avoid ambiguous connection instructions.
+
+The live smoke command requires an explicit live flag/config and announces its small call budget. Mock demos work without a Gemini key. Document volumes, shutdown, migration workflow and backup/restore; destructive volume deletion is an explicit operator action.
+
+## 15. ADRs and tradeoffs to record
+
+1. Modular monolith with API/worker processes and PostgreSQL jobs instead of a separate queue service.
+2. Logical graph agents with deterministic tool work and one shared Gemini model.
+3. Stable free-tier Flash configuration with strict budgets and no paid fallback.
+4. Curated/user-source research rather than mandatory paid general search.
+5. Local ONNX embeddings, 384-dimensional pgvector, exact search first.
+6. Separate checkpoint history, approved long-term memory and evidence provenance.
+7. Official MCP SDK stdio first; shared business services avoid duplicate logic.
+8. Explicit revision-bound human approval and local-only draft tickets.
+9. Trusted-operator scope with authentication/private networking, public multi-user deployment deferred.
+
+Important limits: free tiers offer no production SLA; evidence verification cannot guarantee truth; autonomous research is only as broad as configured sources; CPU embedding downloads need initial network/disk; checkpoint persistence does not make every external call exactly once; single-worker throughput is deliberately limited. These are documented design tradeoffs, not hidden completion gaps.
+
+## 16. Completion mapping
+
+| User acceptance criterion | Proof |
+| --- | --- |
+| Submit research via FastAPI | Phase 2 run endpoint/demo/API tests |
+| Multi-step LangGraph | Typed graph routing and recorded transitions |
+| Tools and MCP retrieval | Phase 4 real stdio discovery/execution within workflow |
+| pgvector documents | Phase 3 ingestion/retrieval evaluation |
+| Cross-session conversation/project memory | Checkpoint restart and approved-memory tests |
+| Referenced decision report | Validated report JSON/Markdown and evidence tests |
+| Human approval/resume | Persisted interrupt and revision-bound review tests |
+| Safe rate/tool failures | Mock 429/timeout/quota-pause/recovery tests |
+| No-quota automated tests | Mock-only default CI and network-block fixture |
+| Codespaces reproducibility | Clean-environment demo and resource measurements |
+
+## 17. Sources and validation notes
+
+Primary documentation consulted on 2026-11-11:
+
+- [Google model catalog](https://aistudio.google.com/docs/models) and [Gemini 3.6 Flash capabilities/stable ID](https://aistudio.google.com/docs/models/gemini-3.6-flash).
+- [Gemini Developer API pricing](https://aistudio.google.com/docs/pricing#gemini-3.6-flash): free-tier availability, optional paid tools and data-handling distinction.
+- [Gemini rate limits](https://aistudio.google.com/docs/rate-limits): project-level RPM/TPM/RPD and account-specific active limits.
+- [LangChain Gemini integration](https://docs.langchain.com/oss/python/integrations/chat/google_generative_ai): Developer API configuration, tools, structured output and usage metadata.
+- [LangGraph persistence](https://docs.langchain.com/oss/python/langgraph/persistence) and [interrupt reference](https://reference.langchain.com/python/langgraph/types/interrupt): durable state and review resume model.
+- [Official MCP Python SDK](https://py.sdk.modelcontextprotocol.io/): stable v2, client/server and supported transports.
+- [MiniLM model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2): embedding dimensions and input truncation constraints.
+- [PyPI package metadata](https://pypi.org/): exact candidate package releases read through each package's public JSON endpoint. Complete compatibility remains an implementation gate.
+
+The user approved this architecture, initial scope, and milestone sequence, with uv required for package management. Implement Phase 1 first and report its validation results. Use mock mode for development and tests; real Gemini smoke tests require explicit user authorization before consuming quota.
+
+### Secret access boundary
+
+Do not paste real keys into chat or commit them. Codespaces secrets keep credentials out of source control but become environment variables accessible to processes in the Codespace, including agent-run shell commands. They do not guarantee secrecy from an agent with execution access. For strict isolation, keep the key in a separate runtime environment inaccessible to the coding agent and run reviewed live smoke tests there yourself. Develop and test this workspace in mock mode without a real key. Never print environment dumps, secret values, or full settings; redact secrets from diagnostics.
+
+## Delivery progress
+
+Phase 1 is split into separately reviewable commits: (1) package/configuration/tests,
+(2) Docker/PostgreSQL/Codespaces, (3) API/auth/health/logging, (4) persistence/queue,
+(5) mock/Gemini adapter and quota controls. Stop after each stage for user review
+and a user-created commit; do not automatically advance or commit.
+
+Stage 1 completed: uv-managed Python 3.12 src package, uv.lock, validated settings,
+mock-by-default secret handling, environment template, Ruff/mypy/pytest setup,
+and developer instructions. Runtime and dev packages were installed with uv add.
+Validated: 15 offline configuration tests, Ruff lint/format, strict mypy, uv pip
+check, and wheel/source distribution build. No real API keys or Gemini calls.
+Remaining Phase 1 work starts at Stage 2; the full Phase 1 acceptance gate is not
+complete yet.
