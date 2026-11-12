@@ -532,3 +532,31 @@ Validated: 15 offline configuration tests, Ruff lint/format, strict mypy, uv pip
 check, and wheel/source distribution build. No real API keys or Gemini calls.
 Remaining Phase 1 work starts at Stage 2; the full Phase 1 acceptance gate is not
 complete yet.
+
+Stage 2 completed (2026-11-12): digest-pinned Python 3.12/uv container images,
+non-root development and runtime targets, PostgreSQL 17 + pgvector 0.8.7 Compose
+service with health check/resource limits/persistent volume, a private Compose
+network, an opt-in localhost port override, and a Codespaces/Dev Containers
+configuration. Added database initialization SQL, build-context secret exclusions,
+and startup/verification/persistence instructions. No Python dependencies added.
+
+Validated both Docker build targets, Compose configurations, locked dependency
+installation inside the dev container, non-root runtime/package import/mock mode,
+actual pgvector queries, and a temporary data record surviving database restart.
+Removed only that smoke-test table afterward. All 15 tests, Ruff lint/format,
+strict mypy and uv pip check passed inside the dev container. No PostgreSQL ports
+were published. Idle memory snapshot: development container approximately 99 MiB,
+database approximately 18 MiB; this is not a full-workflow peak measurement.
+The editor/Codespaces rebuild lifecycle itself remains a user-side validation;
+the underlying Compose services were built and exercised directly. Test containers
+were stopped after verification; the named database volume is preserved.
+
+Stage 2 clarification: initialize the vector extension on a fresh development
+volume now so setup can be exercised independently; Stage 4 Alembic migrations
+will ensure it also exists on the application migration path. A runtime image
+currently prints Python's version; the API entrypoint is Stage 3. Next stage is
+API/authentication/health/request logging, after user review and commit.
+
+Container setup references: [uv Docker guide](https://docs.astral.sh/uv/guides/integration/docker/),
+[Dev Containers Compose guide](https://containers.dev/guide/dockerfile), and
+[pgvector upstream](https://github.com/pgvector/pgvector).

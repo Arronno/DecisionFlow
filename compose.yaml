@@ -1,0 +1,26 @@
+name: decisionflow
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie@sha256:01215e09bd4bd582d20230e025b6c971deeeffee49ceef1aae167e839cb62a7e
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-decisionflow}
+      POSTGRES_USER: ${POSTGRES_USER:-decisionflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-decisionflow-local-only}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/001-vector.sql:/docker-entrypoint-initdb.d/001-vector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    command: ["postgres", "-c", "max_connections=30", "-c", "shared_buffers=128MB"]
+    mem_limit: 512m
+    cpus: 0.5
+    shm_size: 128mb
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

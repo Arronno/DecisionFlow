@@ -1,0 +1,20 @@
+{
+  "name": "DecisionFlow (Python 3.12 + pgvector)",
+  "dockerComposeFile": ["../compose.yaml", "compose.yaml"],
+  "service": "dev",
+  "runServices": ["dev", "db"],
+  "workspaceFolder": "/workspaces/DecisionFlow",
+  "remoteUser": "app",
+  "shutdownAction": "stopCompose",
+  "hostRequirements": {"cpus": 2, "memory": "8gb"},
+  "postCreateCommand": "uv sync --locked",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "charliermarsh.ruff"],
+      "settings": {
+        "python.defaultInterpreterPath": "/home/app/.venv/bin/python",
+        "[python]": {"editor.defaultFormatter": "charliermarsh.ruff"}
+      }
+    }
+  }
+}
