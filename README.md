@@ -21,36 +21,10 @@ The `.python-version` file selects Python 3.12; uv downloads it if needed.
 `uv add --dev` for development tools) and commit both manifest and lock changes.
 Dependencies for later stages will be added as their functionality is implemented.
 
-## Codespaces / VS Code Dev Containers
+## Docker Compose database
 
-Create a GitHub Codespace from this repository, or use **Dev Containers: Reopen in
-Container** in VS Code. If this Codespace was created before Stage 2, commit your
-work first and use **Codespaces: Rebuild Container** to apply the configuration.
-An actual Codespaces rebuild is a separate user action; building its Compose
-services from a terminal does not change the current editor environment.
-
-The devcontainer starts the Python `dev` service and a healthy PostgreSQL 17 service
-with pgvector 0.8.7. It installs locked development dependencies using `uv sync
---locked`. Development runs as the non-root `app` user. Its virtual environment
-lives at `/home/app/.venv`, separate from any host `.venv`. Target resources are
-2 CPU cores and 8 GB RAM; configured service caps total 2 cores and 4.5 GB RAM.
-
-Database access **inside the devcontainer** uses `db:5432`. The supplied `PG*`
-environment variables let `psql` connect without specifying a URL:
-
-```bash
-psql -X -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
-psql -X -v ON_ERROR_STOP=1 -c "SELECT '[1,2,3]'::vector <-> '[1,2,4]'::vector AS distance;"
-```
-
-Expected results: extension version `0.8.7` and distance `1`. No Gemini key is needed.
-Git, SSH client, and PostgreSQL client tools are included. Docker is managed by the
-host; its socket is not mounted into the development container.
-
-## Docker Compose from a host terminal
-
-These commands require Docker Engine and Compose on the host (outside the custom
-devcontainer). Start only the database with:
+Run Python development commands in your host terminal. These database commands
+require Docker Engine and Compose:
 
 ```bash
 docker compose up -d --wait db
@@ -73,20 +47,7 @@ docker compose -f compose.yaml -f compose.local.yaml up -d --wait db
 ```
 
 Then use `127.0.0.1:5432` rather than `db`. Set `POSTGRES_PORT` to choose another
-host port. Never mark a database port public in Codespaces. The devcontainer uses
-the internal service hostname and does not need this override.
-
-To exercise the development container without reopening the editor:
-
-```bash
-docker compose -f compose.yaml -f .devcontainer/compose.yaml up -d --build --wait
-docker compose -f compose.yaml -f .devcontainer/compose.yaml exec dev uv sync --locked
-docker compose -f compose.yaml -f .devcontainer/compose.yaml exec dev uv run --locked pytest
-docker compose -f compose.yaml -f .devcontainer/compose.yaml stop
-```
-
-Only run one of these development modes at a time; they share a Compose project
-and database volume. Stop containers before switching configurations.
+host port. Keep database access private when using a remote workspace.
 
 ### Initialization, persistence, and runtime image
 

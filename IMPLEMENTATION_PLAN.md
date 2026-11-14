@@ -27,7 +27,7 @@ No Redis, Celery, Kubernetes, separate vector service, LangGraph hosted platform
 
 ## 2. Proposed architecture
 
-A modular Python package runs as an API process, a worker process, and an optional MCP process. PostgreSQL is the only durable infrastructure dependency. Docker Compose defines these services; the devcontainer runs development commands in the workspace and connects to the same database service.
+A modular Python package runs as an API process, a worker process, and an optional MCP process. PostgreSQL is the only durable infrastructure dependency. Docker Compose defines these services. Development commands run in the host terminal, with an opt-in localhost port mapping for database access.
 
 ```mermaid
 flowchart TD
@@ -309,7 +309,6 @@ DecisionFlow/
 ├── .gitignore
 ├── Dockerfile
 ├── compose.yaml
-├── .devcontainer/devcontainer.json
 ├── .github/workflows/ci.yml
 ├── alembic.ini
 ├── migrations/
@@ -351,7 +350,7 @@ Do not create empty abstractions for every file in advance; add modules with the
 
 Tasks:
 1. Resolve compatible dependencies on Python 3.12, commit locks; configure Ruff, focused mypy, pytest markers, and build packaging.
-2. Add Codespaces devcontainer, non-root Dockerfile, Compose PostgreSQL/pgvector with health check/volume, private ports, and resource-conscious defaults.
+2. Add non-root runtime Dockerfile, Compose PostgreSQL/pgvector with health check/volume, private ports, and resource-conscious defaults.
 3. Add settings validation, safe env example, JSON logging/request IDs, operator authentication, FastAPI factory and health routes.
 4. Initialize SQLAlchemy/Alembic, project/thread/run/job/usage tables, checkpoint schema setup, and worker claim/lease foundation.
 5. Add Gemini/mock adapters, physical-attempt accounting, timeouts, retry gate, configurable model, and a manual live diagnostic.
@@ -466,7 +465,7 @@ uv run mypy src/decisionflow
 uv run python -m decisionflow.cli smoke-gemini
 ```
 
-Run API/worker in separate terminals or use `docker compose up --build api worker` after initialization. The MCP stdio command waits for protocol input; the worker normally launches it, and a documented CLI/client demo performs discovery. Compose and devcontainer examples use `db` as the internal database hostname; host-terminal instructions use a separate localhost URL only where the database port is explicitly and privately mapped. Avoid ambiguous connection instructions.
+Run API/worker in separate terminals or use `docker compose up --build api worker` after initialization. The MCP stdio command waits for protocol input; the worker normally launches it, and a documented CLI/client demo performs discovery. Compose services use `db` as the internal database hostname; host-terminal instructions use a separate localhost URL only where the database port is explicitly and privately mapped. Avoid ambiguous connection instructions.
 
 The live smoke command requires an explicit live flag/config and announces its small call budget. Mock demos work without a Gemini key. Document volumes, shutdown, migration workflow and backup/restore; destructive volume deletion is an explicit operator action.
 
@@ -533,23 +532,22 @@ check, and wheel/source distribution build. No real API keys or Gemini calls.
 Remaining Phase 1 work starts at Stage 2; the full Phase 1 acceptance gate is not
 complete yet.
 
-Stage 2 completed (2026-11-12): digest-pinned Python 3.12/uv container images,
-non-root development and runtime targets, PostgreSQL 17 + pgvector 0.8.7 Compose
-service with health check/resource limits/persistent volume, a private Compose
-network, an opt-in localhost port override, and a Codespaces/Dev Containers
-configuration. Added database initialization SQL, build-context secret exclusions,
-and startup/verification/persistence instructions. No Python dependencies added.
+Stage 2 completed (2026-11-12), with setup revised on 2026-11-14:
+digest-pinned Python 3.12/uv runtime images, a non-root runtime target,
+PostgreSQL 17 + pgvector 0.8.7 Compose service with health check/resource
+limits/persistent volume, and an opt-in localhost port override. Added database
+initialization SQL, build-context secret exclusions, and startup/verification/
+persistence instructions. No Python dependencies added. Python development
+commands run in the host terminal; Compose manages the database.
 
-Validated both Docker build targets, Compose configurations, locked dependency
-installation inside the dev container, non-root runtime/package import/mock mode,
-actual pgvector queries, and a temporary data record surviving database restart.
+Original validation covered Docker builds, Compose configurations, locked
+dependency installation, non-root runtime/package import/mock mode, actual
+pgvector queries, and a temporary data record surviving database restart.
 Removed only that smoke-test table afterward. All 15 tests, Ruff lint/format,
-strict mypy and uv pip check passed inside the dev container. No PostgreSQL ports
-were published. Idle memory snapshot: development container approximately 99 MiB,
-database approximately 18 MiB; this is not a full-workflow peak measurement.
-The editor/Codespaces rebuild lifecycle itself remains a user-side validation;
-the underlying Compose services were built and exercised directly. Test containers
-were stopped after verification; the named database volume is preserved.
+strict mypy and uv pip check passed. No PostgreSQL ports were published.
+Database idle memory was approximately 18 MiB; this is not a full-workflow peak
+measurement. Test containers were stopped after verification; the named database
+volume is preserved. These results predate the setup revision.
 
 Stage 2 clarification: initialize the vector extension on a fresh development
 volume now so setup can be exercised independently; Stage 4 Alembic migrations
@@ -558,5 +556,4 @@ currently prints Python's version; the API entrypoint is Stage 3. Next stage is
 API/authentication/health/request logging, after user review and commit.
 
 Container setup references: [uv Docker guide](https://docs.astral.sh/uv/guides/integration/docker/),
-[Dev Containers Compose guide](https://containers.dev/guide/dockerfile), and
 [pgvector upstream](https://github.com/pgvector/pgvector).

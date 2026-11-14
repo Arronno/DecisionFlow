@@ -9,19 +9,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy
 RUN groupadd --gid 1000 app && useradd --uid 1000 --gid app --create-home app
 
-# Source is mounted by Compose. Dependencies live outside the workspace so a
-# host .venv is never reused inside the development container.
-FROM base AS development
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git openssh-client postgresql-client \
-    && rm -rf /var/lib/apt/lists/*
-ENV UV_PROJECT_ENVIRONMENT=/home/app/.venv \
-    PATH="/home/app/.venv/bin:$PATH"
-WORKDIR /workspaces/DecisionFlow
-RUN chown app:app /workspaces/DecisionFlow
-USER app
-CMD ["sleep", "infinity"]
-
 FROM base AS builder
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
