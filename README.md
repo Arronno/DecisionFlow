@@ -3,8 +3,8 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 1, Stage 2 — package foundation and container environment. The API,
-workflow, database, and Gemini adapter will arrive in subsequent stages. See the
+**Status:** Phase 1, Stage 3 — API foundation, authentication, health, and logging.
+Persistence, workflows, and the Gemini adapter will arrive in subsequent stages. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 ## Development setup
@@ -72,15 +72,48 @@ Build and inspect the separate runtime image:
 
 ```bash
 docker build --target runtime -t decisionflow:local .
-docker run --rm decisionflow:local
+docker run --rm --env-file .env -p 127.0.0.1:8000:8000 decisionflow:local
 docker run --rm decisionflow:local python -c "from decisionflow.config import Settings; print(Settings().llm_mode)"
 ```
 
 The runtime image installs only locked runtime dependencies, runs as `app`, and
-contains no local `.env` files or development caches. Its current default command
-prints Python's version; the API command arrives in Stage 3. Python, uv, and
+contains no local `.env` files or development caches. Its default command
+starts the API on port 8000 and requires `OPERATOR_API_TOKEN`. Python, uv, and
 pgvector images are pinned by digest; refresh those references deliberately when
 upgrading, then repeat container checks.
+
+## API startup and health
+
+Generate an operator token locally with `uv run python -c "import secrets;
+print(secrets.token_urlsafe(32))"` and put it in the ignored `.env` file as
+`OPERATOR_API_TOKEN`. An empty or missing token prevents API startup. Mock mode
+needs no Gemini key.
+
+```bash
+uv run --locked uvicorn decisionflow.api.app:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+In another terminal, set `OPERATOR_API_TOKEN` to your local token, then run:
+
+```bash
+curl -i http://127.0.0.1:8000/health
+curl -i -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" http://127.0.0.1:8000/health/ready
+curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" http://127.0.0.1:8000/openapi.json
+```
+
+`/health` returns minimal liveness without authentication. All other routes
+require Bearer authentication, including `/docs` and `/openapi.json`. Readiness
+returns 503 until Stage 4 implements database/schema checks. Project and workflow
+endpoints are not implemented yet. For `/docs`, use a browser client that can
+attach the Authorization header; the schema is embedded, and Swagger's Authorize
+button sets the token for API calls. Swagger assets load from a public CDN.
+
+Responses include `X-Request-ID`; callers may supply 1–64 letters, digits,
+underscores, or hyphens. Other values are replaced with a generated ID. JSON
+request logs contain the ID, method, matched route template, status, duration,
+and exception class when relevant. Headers, bodies, raw paths, query strings,
+and exception messages are excluded. Keep `--no-access-log` to avoid Uvicorn's
+separate URL logging. CORS is closed by default.
 
 ## Checks
 

@@ -551,9 +551,25 @@ volume is preserved. These results predate the setup revision.
 
 Stage 2 clarification: initialize the vector extension on a fresh development
 volume now so setup can be exercised independently; Stage 4 Alembic migrations
-will ensure it also exists on the application migration path. A runtime image
-currently prints Python's version; the API entrypoint is Stage 3. Next stage is
-API/authentication/health/request logging, after user review and commit.
+will ensure it also exists on the application migration path. The runtime image now starts the Stage 3 API. Database-backed application
+readiness and persistence remain Stage 4 work.
 
 Container setup references: [uv Docker guide](https://docs.astral.sh/uv/guides/integration/docker/),
 [pgvector upstream](https://github.com/pgvector/pgvector).
+
+
+Stage 3 completed (2026-11-14): FastAPI application factory with injectable
+settings, required masked operator token at API startup, constant-time Bearer
+authentication for every route except exact `/health`, protected OpenAPI/docs,
+and request IDs on responses. Readiness returns 503 until Stage 4 implements
+actual database/schema checks. Added structured JSON request logs limited to
+safe metadata, generic internal error responses, and a Uvicorn runtime command
+with separate access logs disabled. Updated local startup/token documentation.
+Locked FastAPI 0.162.7, Uvicorn 0.54.0, and development-only HTTPX 0.28.1 with uv.
+
+Validated: 27 offline tests (15 configuration and 12 API tests), Ruff lint/format,
+strict mypy, uv pip check, wheel/source build, and final runtime Docker build.
+A non-root container smoke test with a synthetic token and external networking
+disabled verified actual HTTP liveness, authentication, readiness, OpenAPI, and
+docs responses. No database or Gemini calls were required. Next stage is
+persistence/queue after user review and a user-created commit.

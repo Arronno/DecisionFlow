@@ -6,12 +6,15 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "MIT"
 dependencies = [
+    "fastapi>=0.162.4,<1",
     "pydantic>=2.14.3,<3",
     "pydantic-settings>=2.16.2,<3",
+    "uvicorn>=0.41,<1",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1,<1",
     "mypy>=1.19,<2",
     "pytest>=9.2,<10",
     "pytest-asyncio>=1.4,<2",

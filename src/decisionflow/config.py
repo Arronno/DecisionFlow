@@ -21,6 +21,8 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
+    operator_api_token: SecretStr | None = Field(default=None, repr=False)
+
     llm_mode: Literal["mock", "gemini"] = "mock"
     gemini_model: str = Field(default="gemini-3.6-flash", min_length=1, max_length=100)
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)

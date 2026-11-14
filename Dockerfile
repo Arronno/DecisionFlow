@@ -21,5 +21,4 @@ WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER app
-# Stage 3 will supply the API entrypoint; this stage only validates packaging.
-CMD ["python", "--version"]
+CMD ["uvicorn", "decisionflow.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
