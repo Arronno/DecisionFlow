@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy.engine import make_url
 
 from decisionflow.config import Settings
 
@@ -21,7 +22,13 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
 
 
 @pytest.fixture(autouse=True)
-def no_network() -> Iterator[None]:
+def no_network(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.node.get_closest_marker("integration") and request.config.getoption(
+        "integration_db_url"
+    ):
+        yield
+        return
+
     def denied(*args: object, **kwargs: object) -> None:
         raise AssertionError("Network access is disabled in unit tests")
 
@@ -30,3 +37,40 @@ def no_network() -> Iterator[None]:
         patch.object(socket, "create_connection", denied),
     ):
         yield
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--integration-db-url",
+        dest="integration_db_url",
+        default=None,
+        help="Explicit disposable loopback PostgreSQL database ending in _test",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    value = config.getoption("integration_db_url")
+    if value:
+        try:
+            url = make_url(value)
+            if (
+                url.drivername not in ("postgresql", "postgresql+psycopg")
+                or url.host not in ("127.0.0.1", "localhost", "::1")
+                or url.query
+                or not url.database
+                or not url.database.endswith("_test")
+            ):
+                raise ValueError
+        except Exception:
+            raise pytest.UsageError(
+                "Integration tests require a loopback PostgreSQL database ending in _test"
+            ) from None
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if not config.getoption("integration_db_url"):
+        for item in items:
+            if item.get_closest_marker("integration"):
+                item.add_marker(
+                    pytest.mark.skip(reason="Supply --integration-db-url for database tests")
+                )

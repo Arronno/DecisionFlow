@@ -1,20 +1,26 @@
 """Application factory, authentication boundary, and request diagnostics."""
 
+import asyncio
 import json
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from secrets import compare_digest
 from time import perf_counter
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from decisionflow.api.projects import router as projects_router
 from decisionflow.config import Settings
 from decisionflow.logging import configure_logging
+from decisionflow.persistence.database import Database
 
 logger = logging.getLogger("decisionflow.http")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -96,16 +102,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         raise ValueError("OPERATOR_API_TOKEN is required to start the API")
     configure_logging()
-    app = FastAPI(title="DecisionFlow", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        database = Database(settings)
+        application.state.database = database
+        # Startup validates readiness but leaves liveness available on dependency failure.
+        application.state.startup_ready = await database.ready()
+        try:
+            yield
+        finally:
+            await database.close()
+            application.state.database = None
+
+    app = FastAPI(
+        title="DecisionFlow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+    app.include_router(projects_router)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        return JSONResponse({"detail": "Database unavailable"}, status_code=503)
+
+    @app.exception_handler(asyncio.TimeoutError)
+    async def database_timeout(request: Request, exc: TimeoutError) -> JSONResponse:
+        return JSONResponse({"detail": "Database unavailable"}, status_code=503)
+
     app.add_middleware(RequestBoundary, token=settings.operator_api_token.get_secret_value())
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/health/ready", status_code=503)
-    async def ready() -> dict[str, str]:
-        return {"status": "not_ready", "reason": "Database readiness checks arrive in Stage 4"}
+    @app.get("/health/ready")
+    async def ready() -> JSONResponse:
+        database: Database | None = getattr(app.state, "database", None)
+        healthy = database is not None and await database.ready()
+        return JSONResponse(
+            {"status": "ready" if healthy else "not_ready"}, status_code=200 if healthy else 503
+        )
 
     @app.get("/openapi.json", include_in_schema=False)
     async def schema() -> JSONResponse:

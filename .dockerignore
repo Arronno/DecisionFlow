@@ -21,3 +21,6 @@ uploads
 .agents
 *.pem
 *.key
+
+# Private database backups
+.backups/

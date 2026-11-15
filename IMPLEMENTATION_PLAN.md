@@ -529,8 +529,8 @@ mock-by-default secret handling, environment template, Ruff/mypy/pytest setup,
 and developer instructions. Runtime and dev packages were installed with uv add.
 Validated: 15 offline configuration tests, Ruff lint/format, strict mypy, uv pip
 check, and wheel/source distribution build. No real API keys or Gemini calls.
-Remaining Phase 1 work starts at Stage 2; the full Phase 1 acceptance gate is not
-complete yet.
+At that point, remaining Phase 1 work started at Stage 2. The full Phase 1
+acceptance gate remains incomplete until the later foundation stages pass.
 
 Stage 2 completed (2026-11-12), with setup revised on 2026-11-14:
 digest-pinned Python 3.12/uv runtime images, a non-root runtime target,
@@ -573,3 +573,50 @@ A non-root container smoke test with a synthetic token and external networking
 disabled verified actual HTTP liveness, authentication, readiness, OpenAPI, and
 docs responses. No database or Gemini calls were required. Next stage is
 persistence/queue after user review and a user-created commit.
+
+
+Stage 4 completed (2026-11-15): async SQLAlchemy/Psycopg connection lifecycle
+with bounded pools/timeouts and masked database configuration. Alembic revision
+`0001_foundation` creates projects, threads, runs, jobs, run events, LLM attempts,
+and quota windows, plus the vector extension and separate checkpoint schema.
+Composite foreign keys enforce project/thread/run consistency; a partial unique
+index prevents multiple active runs per thread. Usage tables are the storage
+foundation; reservation/rate-limit behavior remains Stage 5 work.
+
+Added authenticated project/thread creation with validated payloads and safe
+404/422/503 responses. API startup validates readiness while keeping liveness
+available on dependency failure; readiness checks database access, application
+revision, vector extension, and the installed checkpoint migration version.
+Worker startup refuses an uninitialized schema. Neither process runs migrations.
+
+Added project-scoped job deduplication, short SKIP LOCKED claim transactions,
+heartbeats, expiring leases with fresh claim tokens, delayed bounded retries,
+and exhausted-job handling that preserves terminal run statuses. Worker shutdown
+cancels active work and lets the lease expire. Diagnostic jobs exercise persistence
+and the worker without model calls; research/ingestion handlers remain later work.
+Future handlers must fence and make business effects idempotent in addition to
+queue completion. Job claims and attempt completion have structured operational
+logs without payloads or credentials.
+
+Explicit CLI operations initialize LangGraph checkpoint tables and provision a
+restricted `decisionflow_app` runtime role using an administrator connection.
+Checkpoint setup uses the installed SDK's setup routine with autocommit/dict rows
+and a dedicated connection scoped to the checkpoint schema. Runtime DML works
+without table creation or migration-version writes. Runtime images include
+Alembic configuration and migrations. Documented host/Compose database URLs,
+initialization, worker use, test isolation, and private backup/restore; backup
+files are excluded from Git and Docker contexts. No editor container setup added.
+
+Resolved SQLAlchemy 2.1.8 with its required asyncio extra, Alembic 1.20.1,
+Psycopg 3.3.9, and langgraph-checkpoint-postgres 3.2.1 in uv.lock.
+Validated: 33 offline unit tests and 18 real PostgreSQL/pgvector integration tests,
+Ruff lint/format, strict mypy, uv pip check, wheel/source builds, and the runtime
+Docker image. Integration checks cover migration/model agreement, clean upgrade
+and downgrade/re-upgrade, scoped constraints, concurrent claims, deduplication,
+lease renewal/fencing, cancellation and killed-process recovery, checkpoint
+readback, runtime permissions, API lifespan, and actual worker/CLI subprocesses.
+The non-root runtime smoke verified packaged migrations, real HTTP readiness/auth,
+project/thread persistence, and diagnostic worker completion with the restricted
+role. Tests used only a separate disposable database and synthetic credentials;
+no Gemini calls or application database changes were required. Next stage is the
+mock/Gemini adapter and quota controls after user review and a user-created commit.

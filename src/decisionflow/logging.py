@@ -12,7 +12,17 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "event": record.getMessage(),
         }
-        for name in ("request_id", "method", "route", "status", "duration_ms", "error_type"):
+        for name in (
+            "request_id",
+            "method",
+            "route",
+            "status",
+            "duration_ms",
+            "error_type",
+            "job_id",
+            "project_id",
+            "attempt",
+        ):
             if hasattr(record, name):
                 data[name] = getattr(record, name)
         # Exception messages/tracebacks may contain credentials or request data.

@@ -18,6 +18,8 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM base AS runtime
 WORKDIR /app
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER app

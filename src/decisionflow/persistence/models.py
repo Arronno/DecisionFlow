@@ -1,0 +1,155 @@
+"""Application-owned tables. Checkpoint tables belong to LangGraph."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Identity:
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Project(Identity, Base):
+    __tablename__ = "projects"
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    __table_args__ = (CheckConstraint("length(trim(name)) > 0", name="project_name_not_blank"),)
+
+
+class Thread(Identity, Base):
+    __tablename__ = "threads"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    __table_args__ = (
+        UniqueConstraint("id", "project_id", name="thread_scope"),
+        CheckConstraint("length(trim(title)) > 0", name="thread_title_not_blank"),
+    )
+
+
+class Run(Identity, Base):
+    __tablename__ = "runs"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    thread_id: Mapped[UUID] = mapped_column(index=True)
+    question: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="queued", server_default="queued")
+    effective_config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}"
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(["thread_id", "project_id"], ["threads.id", "threads.project_id"]),
+        UniqueConstraint("id", "project_id", name="run_scope"),
+        CheckConstraint(
+            "status IN ('queued','running','awaiting_review','paused_quota',"
+            "'approved','rejected','failed','cancelled')",
+            name="run_status",
+        ),
+        Index(
+            "one_active_run_per_thread",
+            "thread_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('queued','running','awaiting_review','paused_quota')"
+            ),
+        ),
+    )
+
+
+class Job(Identity, Base):
+    __tablename__ = "jobs"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    run_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    dedup_key: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    lease_owner: Mapped[str | None] = mapped_column(String(100))
+    lease_token: Mapped[UUID | None]
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(100))
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        UniqueConstraint("project_id", "dedup_key", name="job_dedup"),
+        CheckConstraint("kind IN ('diagnostic','run','ingestion')", name="job_kind"),
+        CheckConstraint("status IN ('queued','running','succeeded','failed')", name="job_status"),
+        CheckConstraint("attempts >= 0 AND max_attempts BETWEEN 1 AND 10", name="job_attempts"),
+        CheckConstraint(
+            "(status = 'running' AND lease_owner IS NOT NULL AND lease_token IS NOT NULL "
+            "AND lease_expires_at IS NOT NULL) OR (status <> 'running' AND lease_owner IS NULL "
+            "AND lease_token IS NULL AND lease_expires_at IS NULL)",
+            name="job_lease",
+        ),
+        Index("job_claim", "status", "available_at", "lease_expires_at"),
+    )
+
+
+class RunEvent(Identity, Base):
+    __tablename__ = "run_events"
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("runs.id"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    event_type: Mapped[str] = mapped_column(String(100))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    __table_args__ = (UniqueConstraint("run_id", "sequence", name="run_event_sequence"),)
+
+
+class LLMAttempt(Identity, Base):
+    __tablename__ = "llm_attempts"
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("runs.id"), index=True)
+    node: Mapped[str] = mapped_column(String(100))
+    attempt: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str] = mapped_column(String(100))
+    outcome: Mapped[str] = mapped_column(String(20), default="reserved", server_default="reserved")
+    reserved_input_tokens: Mapped[int] = mapped_column(Integer)
+    reserved_output_tokens: Mapped[int] = mapped_column(Integer)
+    actual_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    actual_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        UniqueConstraint("run_id", "node", "attempt", name="llm_attempt_identity"),
+        CheckConstraint("attempt > 0", name="llm_attempt_positive"),
+        CheckConstraint(
+            "reserved_input_tokens >= 0 AND reserved_output_tokens >= 0 "
+            "AND (actual_input_tokens IS NULL OR actual_input_tokens >= 0) "
+            "AND (actual_output_tokens IS NULL OR actual_output_tokens >= 0) "
+            "AND (latency_ms IS NULL OR latency_ms >= 0)",
+            name="llm_usage_positive",
+        ),
+        CheckConstraint(
+            "outcome IN ('reserved','succeeded','failed','ambiguous')", name="llm_outcome"
+        ),
+    )
+
+
+class QuotaWindow(Base):
+    __tablename__ = "quota_windows"
+    provider_label: Mapped[str] = mapped_column(String(100), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    reserved_requests: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    reserved_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    __table_args__ = (
+        CheckConstraint("reserved_requests >= 0 AND reserved_tokens >= 0", name="quota_positive"),
+    )

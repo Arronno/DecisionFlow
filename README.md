@@ -3,8 +3,9 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 1, Stage 3 — API foundation, authentication, health, and logging.
-Persistence, workflows, and the Gemini adapter will arrive in subsequent stages. See the
+**Status:** Phase 1, Stage 4 — PostgreSQL persistence, projects/threads, durable
+job queue, and checkpoint initialization. Research workflows and the Gemini
+adapter arrive in subsequent stages. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 ## Development setup
@@ -59,26 +60,74 @@ For an existing development database missing the extension, execute:
 docker compose exec db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE EXTENSION IF NOT EXISTS vector;"'
 ```
 
-Application tables and Alembic migrations arrive in Stage 4. PostgreSQL role
-separation will be added alongside application database access; the initial
-`POSTGRES_USER` is a local development administrator.
+The initial `POSTGRES_USER` is a local development administrator. Use it only
+for migrations, initialization, and maintenance. Run the API/worker with the
+restricted `decisionflow_app` role.
+
+After starting the database with the localhost override, initialize from the
+repository root. The administrator URL below matches the disposable defaults;
+adjust it if you changed credentials, database name, or published port:
+
+```bash
+export MIGRATION_DATABASE_URL='postgresql://decisionflow:decisionflow-local-only@127.0.0.1:5432/decisionflow'
+DATABASE_URL="$MIGRATION_DATABASE_URL" uv run --locked alembic upgrade head
+DATABASE_URL="$MIGRATION_DATABASE_URL" uv run --locked python -m decisionflow.cli init-checkpoints
+DATABASE_URL="$MIGRATION_DATABASE_URL" uv run --locked python -m decisionflow.cli init-runtime-role
+```
+
+`init-runtime-role` reads `DATABASE_RUNTIME_PASSWORD` from `.env` and provisions
+`decisionflow_app` with data access in the application and checkpoint schemas,
+without schema creation, table creation, or migration-version writes. Use the same
+administrator for later migrations and repeat role provisioning afterward to
+refresh grants. Checkpoint setup is an explicit operation and is safe to repeat.
+
+The `.env` runtime `DATABASE_URL` must use `decisionflow_app` and its matching
+password. Percent-encode reserved characters in URL passwords. These commands
+leave no administrator URL override on the API/worker command. Alembic owns the
+application schema and vector extension; LangGraph owns the `checkpoints` schema's
+tables. Startup checks readiness but never runs migrations.
+
+The API and worker each allow at most three ORM connections by default. A future
+active checkpoint saver uses one dedicated connection, for a default combined
+budget of seven, below PostgreSQL's configured 30. Connection, query, readiness,
+and pool-wait timeouts are bounded.
 
 `docker compose stop` and `docker compose down` preserve the named database volume.
 Avoid `docker compose down --volumes`, which destroys its data. Data survives
-container rebuilds/restarts but not deletion of the Codespace itself; backups and
-restore procedures will be documented before persistent project data is introduced.
+container rebuilds/restarts but not deletion of the workspace or underlying disk.
+Create private backups before maintaining persistent project data:
+
+```bash
+mkdir -p .backups
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > .backups/decisionflow.dump
+```
+
+`.backups/` is excluded from Git and Docker builds. Copy backups to private durable
+storage. To replace a database from a backup, stop API/worker first, deliberately
+run the following destructive restore, then repeat runtime-role provisioning:
+
+```bash
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl' < .backups/decisionflow.dump
+```
+
+The backup includes application and checkpoint tables, but not PostgreSQL login
+passwords or roles. Never use volume deletion as a migration step.
 
 Build and inspect the separate runtime image:
 
 ```bash
 docker build --target runtime -t decisionflow:local .
-docker run --rm --env-file .env -p 127.0.0.1:8000:8000 decisionflow:local
+docker run --rm --env-file .env --network decisionflow_default \
+  -e DATABASE_URL='postgresql://decisionflow_app:decisionflow-app-local-only@db:5432/decisionflow' \
+  -p 127.0.0.1:8000:8000 decisionflow:local
 docker run --rm decisionflow:local python -c "from decisionflow.config import Settings; print(Settings().llm_mode)"
 ```
 
 The runtime image installs only locked runtime dependencies, runs as `app`, and
 contains no local `.env` files or development caches. Its default command
-starts the API on port 8000 and requires `OPERATOR_API_TOKEN`. Python, uv, and
+starts the API on port 8000 and requires `OPERATOR_API_TOKEN`. The container
+example assumes the default local runtime credentials; adjust its URL if changed.
+Python, uv, and
 pgvector images are pinned by digest; refresh those references deliberately when
 upgrading, then repeat container checks.
 
@@ -103,9 +152,11 @@ curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" http://127.0.0.1:8000/open
 
 `/health` returns minimal liveness without authentication. All other routes
 require Bearer authentication, including `/docs` and `/openapi.json`. Readiness
-returns 503 until Stage 4 implements database/schema checks. Project and workflow
-endpoints are not implemented yet. For `/docs`, use a browser client that can
-attach the Authorization header; the schema is embedded, and Swagger's Authorize
+returns 200 only when the database, application migration revision, vector
+extension, and checkpoint migration version are ready; otherwise it returns 503.
+Liveness remains available if the database fails. The worker refuses to start
+against an uninitialized schema. Workflow endpoints arrive later. For `/docs`,
+use a browser client that can attach the Authorization header; the schema is embedded, and Swagger's Authorize
 button sets the token for API calls. Swagger assets load from a public CDN.
 
 Responses include `X-Request-ID`; callers may supply 1–64 letters, digits,
@@ -114,6 +165,51 @@ request logs contain the ID, method, matched route template, status, duration,
 and exception class when relevant. Headers, bodies, raw paths, query strings,
 and exception messages are excluded. Keep `--no-access-log` to avoid Uvicorn's
 separate URL logging. CORS is closed by default.
+
+## Projects, threads, and diagnostic jobs
+
+Create a project, copy its returned UUID, then create a thread:
+
+```bash
+curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"name":"Research","description":"Local demo"}' http://127.0.0.1:8000/api/v1/projects
+curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"title":"First question"}' http://127.0.0.1:8000/api/v1/projects/PROJECT_UUID/threads
+```
+
+Both endpoints return 201. Invalid input returns 422, a missing project returns
+404, and database unavailability returns a safe 503. Every project belongs to the
+single authenticated operator; this stage does not implement multiple user accounts.
+Threads and runs are constrained to the correct project in PostgreSQL.
+
+Enqueue a deterministic diagnostic job and run one worker iteration:
+
+```bash
+uv run --locked python -m decisionflow.cli enqueue-diagnostic --project-id PROJECT_UUID --key demo-1
+uv run --locked python -m decisionflow.worker --once
+```
+
+Repeat enqueueing with the same project/key to obtain the same job ID, including
+after completion. Reusing a key for different operation parameters fails. Inspect
+the synthetic demo result with the database administrator:
+
+```bash
+docker compose exec db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, kind, status, attempts FROM jobs ORDER BY created_at DESC LIMIT 10;"'
+```
+
+Run `uv run --locked python -m decisionflow.worker` for continuous polling.
+This stage executes only diagnostic jobs; run/ingestion kinds are reserved for
+later handlers and fail with bounded retries if inserted manually. Diagnostic
+completion changes the durable job status to `succeeded`; it makes no model call.
+
+Workers claim one job at a time using short `FOR UPDATE SKIP LOCKED` transactions,
+renew the lease every third of its duration, and use a fresh token for each claim.
+The lease defaults to 30 seconds and attempts default to three. Retries are delayed
+and capped. SIGINT/SIGTERM cancels current work and leaves its claim to expire;
+a restarted worker reclaims it after expiry. Old tokens cannot renew or finish a
+new claim. Exhausted jobs become `failed`. Future handlers must also fence and
+make their own business writes idempotent; queue leasing alone cannot guarantee
+exactly-once external calls.
 
 ## Checks
 
@@ -126,9 +222,28 @@ uv pip check
 uv build
 ```
 
-Current tests run with synthetic credentials, isolated environment settings, and
-blocked socket connections. No Gemini API key, database, or network is needed to
-execute them after installing dependencies. Live tests will require explicit opt-in.
+Default tests run with synthetic credentials, isolated environment settings, and
+blocked socket connections. Integration tests are skipped unless a disposable
+loopback PostgreSQL URL ending in `_test` is explicitly supplied. No Gemini key is
+needed. To run the database suite, start a separate temporary database:
+
+```bash
+docker run -d --name decisionflow-integration-db \
+  -e POSTGRES_USER=decisionflow -e POSTGRES_PASSWORD=synthetic-test-password \
+  -e POSTGRES_DB=decisionflow_test -p 127.0.0.1:55432:5432 \
+  --tmpfs /var/lib/postgresql/data \
+  pgvector/pgvector:0.8.7-pg17-trixie@sha256:01215e09bd4bd582d20230e025b6c971deeeffee49ceef1aae167e839cb62a7e
+# Wait for pg_isready to succeed, then run:
+uv run --locked pytest --integration-db-url 'postgresql://decisionflow:synthetic-test-password@127.0.0.1:55432/decisionflow_test'
+docker stop decisionflow-integration-db
+docker rm decisionflow-integration-db
+```
+
+Integration tests migrate, truncate, downgrade/re-upgrade, and create a restricted
+role in that database. Always use a disposable test server, never a database with
+valuable data. The suite covers real PostgreSQL constraints, concurrent claims,
+lease recovery and fencing, checkpoint readback, API lifecycle, runtime permissions,
+and worker/CLI processes. Live Gemini tests will require separate explicit opt-in.
 
 ## Configuration and secrets
 

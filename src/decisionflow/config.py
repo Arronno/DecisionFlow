@@ -23,6 +23,32 @@ class Settings(BaseSettings):
 
     operator_api_token: SecretStr | None = Field(default=None, repr=False)
 
+    database_url: SecretStr = Field(
+        default=SecretStr(
+            "postgresql://decisionflow_app:decisionflow-app-local-only@127.0.0.1:5432/decisionflow"
+        ),
+        repr=False,
+    )
+    database_runtime_password: SecretStr | None = Field(default=None, repr=False)
+    database_pool_size: int = Field(default=3, ge=1, le=5)
+    database_connect_timeout_seconds: int = Field(default=3, ge=1, le=10)
+    database_statement_timeout_ms: int = Field(default=5000, ge=100, le=30000)
+    database_readiness_timeout_seconds: float = Field(default=5, gt=0, le=15)
+    worker_lease_seconds: int = Field(default=30, ge=6, le=300)
+    worker_poll_seconds: float = Field(default=1, ge=0.1, le=30)
+
+    @model_validator(mode="after")
+    def validate_database_url(self) -> Self:
+        from sqlalchemy.engine import make_url
+
+        try:
+            url = make_url(self.database_url.get_secret_value())
+            if url.drivername not in ("postgresql", "postgresql+psycopg") or not url.database:
+                raise ValueError
+        except Exception:
+            raise ValueError("DATABASE_URL must be a PostgreSQL connection URL") from None
+        return self
+
     llm_mode: Literal["mock", "gemini"] = "mock"
     gemini_model: str = Field(default="gemini-3.6-flash", min_length=1, max_length=100)
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)

@@ -224,3 +224,6 @@ __marimo__/
 !.env.example
 uploads/
 .model-cache/
+
+# Private database backups
+.backups/
