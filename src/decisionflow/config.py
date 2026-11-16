@@ -57,6 +57,20 @@ class Settings(BaseSettings):
     max_revision_rounds: int = Field(default=2, ge=0, le=5)
     gemini_requests_per_minute: int = Field(default=4, ge=1, le=60)
     llm_request_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    gemini_input_tokens_per_minute: int = Field(default=20000, ge=1000, le=1000000)
+    llm_max_input_tokens_per_run: int = Field(default=40000, ge=1000, le=1000000)
+    llm_max_output_tokens: int = Field(default=2500, ge=128, le=4000)
+    llm_max_output_tokens_per_run: int = Field(default=30000, ge=128, le=100000)
+    llm_active_deadline_seconds: int = Field(default=600, ge=10, le=600)
+    llm_max_retries: int = Field(default=2, ge=0, le=2)
+    provider_project_label: str = Field(default="default", pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+    @model_validator(mode="after")
+    def allowlisted_model(self) -> Self:
+        if self.gemini_model != "gemini-3.6-flash":
+            raise ValueError("GEMINI_MODEL must be the verified gemini-3.6-flash model")
+        return self
+
     external_actions_enabled: Literal[False] = False
 
     @model_validator(mode="after")

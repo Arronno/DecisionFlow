@@ -18,6 +18,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from decisionflow.api.projects import router as projects_router
+from decisionflow.api.runs import router as runs_router
 from decisionflow.config import Settings
 from decisionflow.logging import configure_logging
 from decisionflow.persistence.database import Database
@@ -119,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="DecisionFlow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.include_router(projects_router)
+    app.include_router(runs_router)
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:

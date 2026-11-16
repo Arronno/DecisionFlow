@@ -8,6 +8,7 @@ license = "MIT"
 dependencies = [
     "alembic>=1.20.1,<2",
     "fastapi>=0.162.4,<1",
+    "langchain-google-genai>=4.4.3,<5",
     "langgraph-checkpoint-postgres>=3.2,<4",
     "psycopg[binary,pool]>=3.3.8,<4",
     "pydantic>=2.14.3,<3",

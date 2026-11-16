@@ -8,6 +8,8 @@ from contextlib import suppress
 from uuid import uuid4
 
 from decisionflow.config import Settings
+from decisionflow.llm.diagnostic import execute as execute_diagnostic
+from decisionflow.llm.gate import LostClaim
 from decisionflow.logging import configure_logging
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.queue import Claim, Queue
@@ -16,7 +18,7 @@ logger = logging.getLogger("decisionflow.worker")
 Handler = Callable[[Claim], Awaitable[None]]
 
 
-class LeaseLost(RuntimeError):
+class LeaseLost(LostClaim):
     pass
 
 
@@ -45,7 +47,7 @@ async def process_claim(queue: Queue, claim: Claim, handler: Handler = diagnosti
     except asyncio.CancelledError:
         # Leave the claim to expire; another worker can reclaim it safely.
         raise
-    except LeaseLost:
+    except LostClaim:
         logger.warning("worker_lease_lost")
         return False
     except Exception:
@@ -73,11 +75,18 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                     "attempt": claim.attempt,
                 }
                 logger.info("job_claimed", extra=metadata)
-                if claim.kind != "diagnostic":
+                if claim.kind not in ("diagnostic", "run"):
                     await queue.finish(claim, "unsupported_job", delay_seconds=60)
                     logger.warning("job_handler_unavailable", extra=metadata)
                 else:
-                    task = asyncio.create_task(process_claim(queue, claim))
+                    if claim.kind == "run":
+
+                        async def model_handler(claim: Claim) -> None:
+                            await execute_diagnostic(database, claim)
+
+                        task = asyncio.create_task(process_claim(queue, claim, model_handler))
+                    else:
+                        task = asyncio.create_task(process_claim(queue, claim))
                     stopping = asyncio.create_task(stop.wait())
                     try:
                         await asyncio.wait((task, stopping), return_when=asyncio.FIRST_COMPLETED)

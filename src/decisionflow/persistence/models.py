@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -56,12 +57,22 @@ class Run(Identity, Base):
     effective_config: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, server_default="{}"
     )
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stop_reason: Mapped[str | None] = mapped_column(String(50))
+    active_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    remaining_seconds: Mapped[float] = mapped_column(Float, default=600, server_default="600")
+    node_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    resume_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    event_sequence: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     __table_args__ = (
+        UniqueConstraint("project_id", "idempotency_key", name="run_idempotency"),
         ForeignKeyConstraint(["thread_id", "project_id"], ["threads.id", "threads.project_id"]),
         UniqueConstraint("id", "project_id", name="run_scope"),
         CheckConstraint(
             "status IN ('queued','running','awaiting_review','paused_quota',"
-            "'approved','rejected','failed','cancelled')",
+            "'approved','rejected','failed','cancelled','succeeded')",
             name="run_status",
         ),
         Index(
@@ -128,6 +139,12 @@ class LLMAttempt(Identity, Base):
     actual_input_tokens: Mapped[int | None] = mapped_column(Integer)
     actual_output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    provider_label: Mapped[str] = mapped_column(
+        String(100), default="mock", server_default="mock", index=True
+    )
+    error_category: Mapped[str | None] = mapped_column(String(50))
+    usage_details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         UniqueConstraint("run_id", "node", "attempt", name="llm_attempt_identity"),
         CheckConstraint("attempt > 0", name="llm_attempt_positive"),
@@ -153,3 +170,11 @@ class QuotaWindow(Base):
     __table_args__ = (
         CheckConstraint("reserved_requests >= 0 AND reserved_tokens >= 0", name="quota_positive"),
     )
+
+
+class ProviderGate(Base):
+    __tablename__ = "provider_gates"
+    label: Mapped[str] = mapped_column(String(100), primary_key=True)
+    active_attempt: Mapped[UUID | None]
+    active_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

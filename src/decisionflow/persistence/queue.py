@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 
 from decisionflow.persistence.database import Database
@@ -64,7 +64,7 @@ class Queue:
                 raise DeduplicationConflict("Deduplication key already describes another job")
             return job.id
 
-    async def claim(self, owner: str) -> Claim | None:
+    async def claim(self, owner: str, job_id: UUID | None = None) -> Claim | None:
         if not 1 <= len(owner) <= 100:
             raise ValueError("Worker identity must contain 1-100 characters")
         async with self.database.sessions.begin() as session:
@@ -85,6 +85,7 @@ class Queue:
                                 ),
                             )
                         )
+                        .where(Job.id == job_id if job_id is not None else true())
                         .order_by(Job.available_at, Job.id)
                         .limit(1)
                         .with_for_update(skip_locked=True)
@@ -127,7 +128,7 @@ class Queue:
                         Job.lease_token == claim.token,
                         Job.lease_owner == claim.owner,
                     )
-                    .with_for_update(skip_locked=True)
+                    .with_for_update()
                 )
             ).first()
             now = await session.scalar(select(func.clock_timestamp()))

@@ -31,7 +31,7 @@ async def database(
         await connection.execute(
             text(
                 "TRUNCATE jobs, run_events, llm_attempts, runs, threads, projects, "
-                "quota_windows CASCADE"
+                "quota_windows, provider_gates CASCADE"
             )
         )
     try:

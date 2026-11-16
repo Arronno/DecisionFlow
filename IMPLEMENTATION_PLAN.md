@@ -620,3 +620,69 @@ project/thread persistence, and diagnostic worker completion with the restricted
 role. Tests used only a separate disposable database and synthetic credentials;
 no Gemini calls or application database changes were required. Next stage is the
 mock/Gemini adapter and quota controls after user review and a user-created commit.
+
+
+Stage 5 implemented (2026-11-16): added deterministic mock and LangChain Gemini
+adapters for schema-validated summaries and an allowlisted diagnostic tool call
+with a linked local tool response. Revalidated gemini-3.6-flash availability,
+structured output/function calling, and Standard free-tier text pricing against
+official Google documentation. The allowlist remains explicit; this does not
+verify an arbitrary key's billing state. Locked langchain-google-genai 4.5.0 and
+google-genai 3.3.0. The installed LangChain adapter can omit the SDK's explicit
+backend flag, so ambient Vertex/enterprise overrides fail closed. Requests use
+the fixed Developer API endpoint and explicit supplied key, with ambient tracing
+disabled. Set SDK total attempts to one and disable automatic continuation and
+automatic function execution so app reservations cover every dispatch.
+
+Alembic revision 0002_model_gate adds persisted diagnostic progress, idempotency,
+active-time accounting, bounded resume/step-attempt counters, safe errors/usage,
+and a provider concurrency/cooldown slot. The original call/token configuration
+is snapshotted without secrets. Before each dispatch, a short transaction checks
+the current job lease, run deadline/caps, per-step attempt cap, shared rolling
+60-second Gemini request/input-token limits, and provider slot, then commits the
+reservation. Every reservation remains counted across crashes, worker retries,
+and resumes. Missing provider usage remains unknown; reported usage, including
+cache/thinking details where supplied, is separate from conservative estimates.
+Reported overruns stop additional dispatch. Input estimation is not a tokenizer
+or billing guarantee. Uncertain requests retain a timeout/lease margin before
+another local dispatch; remote cancellation/exactly-once inference is not promised.
+
+The worker now processes model diagnostic runs with bounded timeouts and
+exponential backoff/jitter/provider retry hints. Daily quota errors pause
+immediately; unknown 429s retry within caps then pause. Explicit pauses stop the
+active clock and release job processing; unplanned downtime is conservatively
+charged. Provider-busy/local-limit pauses expose their wait time. Submission and
+resume are idempotent; resume is capped at two and preserves original budgets.
+Resume atomically retires old claims before creating a replacement job, so an old
+worker cannot overwrite a resumed run. Successful steps survive recovery.
+
+Added authenticated POST /api/v1/runs, scoped GET /api/v1/runs/{id}, and explicit
+POST /api/v1/runs/{id}/resume. These expose diagnostic status/results/events/usage,
+not a research report or human approval flow. A completed diagnostic uses the
+new succeeded status. Added diagnostic-run CLI and separately gated smoke-gemini
+--live command: fixed synthetic inputs, at most two physical attempts, 512 output
+tokens per call, and no automatic retries. API Gemini submission additionally
+requires allow_live=true. Normal imports, health, tests, and CI make no model calls.
+
+Added GitHub Actions with immutable action revisions, a digest-pinned disposable
+PostgreSQL/pgvector service, locked installation, dependency/lint/format/type/unit/
+integration checks, package builds, and a runtime image build. No provider secrets
+are needed. Updated local initialization, diagnostics, quota resume, safety-limit,
+and optional live-smoke documentation. No editor container configuration added.
+
+Validation: 50 offline unit tests and 38 real PostgreSQL integration tests pass,
+including actual LangChain/Google SDK calls through an in-memory HTTP transport,
+SDK retry/continuation request counts, malformed outputs/tools, missing usage,
+provider 429/5xx metadata, concurrency, budgets, timeouts/cancellation, idempotent
+submission/resume, stale claims, and recovery without repeating a successful step.
+Ruff, strict mypy, uv pip check, distribution builds, and runtime Docker checks
+pass. The runtime smoke uses mock mode and the restricted database role to verify
+API submission -> worker -> persisted result, usage, events, and idempotent replay.
+GitHub-hosted CI has not been executed in this session. The live Gemini smoke was
+not run: real model/key access remains an explicit user-side validation gate, so
+full Phase 1 live acceptance is not yet claimed. Stop for user review/commit;
+Phase 2 research orchestration remains separate work.
+
+Stage 5 primary references: [Gemini model](https://aistudio.google.com/docs/models/gemini-3.6-flash),
+[Standard pricing](https://aistudio.google.com/docs/pricing#gemini-3.6-flash),
+and [LangChain Gemini reference](https://reference.langchain.com/python/langchain-google-genai/chat_models/ChatGoogleGenerativeAI).

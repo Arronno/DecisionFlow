@@ -2,13 +2,19 @@
 
 import argparse
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
 
 from decisionflow.config import Settings
+from decisionflow.llm.diagnostic import execute as execute_diagnostic
 from decisionflow.persistence.checkpoints import initialize_checkpoints
 from decisionflow.persistence.database import Database
+from decisionflow.persistence.models import Job
 from decisionflow.persistence.queue import Queue
 from decisionflow.persistence.roles import initialize_runtime_role
+from decisionflow.services.runs import read, submit
+from decisionflow.worker import process_claim
 
 
 async def execute(args: argparse.Namespace) -> None:
@@ -21,10 +27,44 @@ async def execute(args: argparse.Namespace) -> None:
         await initialize_runtime_role(settings)
         print("Runtime role initialized")
         return
+    if args.command == "smoke-gemini":
+        if not args.live or settings.llm_mode != "gemini":
+            raise ValueError("smoke-gemini requires --live and LLM_MODE=gemini")
+        settings = settings.model_copy(update={"llm_max_output_tokens": 512})
+        print(
+            "LIVE Gemini smoke: at most 2 physical attempts, "
+            "512 output tokens per call; consumes quota.",
+            flush=True,
+        )
     database = Database(settings)
     try:
         if not await database.ready():
             raise RuntimeError("Database not ready")
+        if args.command in ("diagnostic-run", "smoke-gemini"):
+            live = args.command == "smoke-gemini"
+            question = (
+                "Return a short diagnostic acknowledgement; do not perform research."
+                if live
+                else args.question
+            )
+            run = await submit(
+                database, args.project_id, question, args.key, allow_live=live, smoke=live
+            )
+            print(f"Diagnostic run: {run.id}", flush=True)
+            if live:
+                async with database.sessions() as session:
+                    job_id = await session.scalar(select(Job.id).where(Job.run_id == run.id))
+                claim = await Queue(database).claim(f"smoke-{uuid4().hex}", job_id=job_id)
+                if claim is None:
+                    raise RuntimeError("Diagnostic job could not be claimed")
+                await process_claim(
+                    Queue(database), claim, lambda c: execute_diagnostic(database, c)
+                )
+                status = await read(database, run.project_id, run.id)
+                print(f"Smoke status: {status['status']}")
+                if status["status"] != "succeeded":
+                    raise RuntimeError("Smoke did not succeed")
+            return
         job_id = await Queue(database).enqueue(args.project_id, args.key)
         print(f"Diagnostic job: {job_id}")
     finally:
@@ -39,6 +79,14 @@ def main() -> None:
     diagnostic = commands.add_parser("enqueue-diagnostic")
     diagnostic.add_argument("--project-id", type=UUID, required=True)
     diagnostic.add_argument("--key", required=True, help="Stable deduplication key")
+    model = commands.add_parser("diagnostic-run")
+    model.add_argument("--project-id", type=UUID, required=True)
+    model.add_argument("--key", required=True)
+    model.add_argument("--question", default="Verify the diagnostic adapter")
+    smoke = commands.add_parser("smoke-gemini")
+    smoke.add_argument("--live", action="store_true", required=True)
+    smoke.add_argument("--project-id", type=UUID, required=True)
+    smoke.add_argument("--key", default=f"smoke-{uuid4().hex}")
     args = parser.parse_args()
     try:
         asyncio.run(execute(args))

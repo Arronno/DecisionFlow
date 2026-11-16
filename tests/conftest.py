@@ -23,10 +23,23 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
 
 @pytest.fixture(autouse=True)
 def no_network(request: pytest.FixtureRequest) -> Iterator[None]:
-    if request.node.get_closest_marker("integration") and request.config.getoption(
-        "integration_db_url"
-    ):
-        yield
+    integration_url = request.config.getoption("integration_db_url")
+    if request.node.get_closest_marker("integration") and integration_url:
+        port = make_url(integration_url).port or 5432
+        original_connect = socket.socket.connect
+
+        def local_only(sock: socket.socket, address: object) -> None:
+            if (
+                isinstance(address, tuple)
+                and address[0] in ("127.0.0.1", "::1", "localhost")
+                and address[1] == port
+            ):
+                original_connect(sock, address)
+                return
+            raise AssertionError("Integration tests may connect only to their local database")
+
+        with patch.object(socket.socket, "connect", local_only):
+            yield
         return
 
     def denied(*args: object, **kwargs: object) -> None:

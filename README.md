@@ -3,9 +3,9 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 1, Stage 4 — PostgreSQL persistence, projects/threads, durable
-job queue, and checkpoint initialization. Research workflows and the Gemini
-adapter arrive in subsequent stages. See the
+**Status:** Phase 1, Stage 5 — durable diagnostic runs, mock/Gemini adapters,
+persistent budgets/rate limits, and CI. Research workflows arrive in Phase 2.
+Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 ## Development setup
@@ -198,9 +198,10 @@ docker compose exec db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
 ```
 
 Run `uv run --locked python -m decisionflow.worker` for continuous polling.
-This stage executes only diagnostic jobs; run/ingestion kinds are reserved for
-later handlers and fail with bounded retries if inserted manually. Diagnostic
-completion changes the durable job status to `succeeded`; it makes no model call.
+Legacy `enqueue-diagnostic` jobs only exercise the queue. Model-backed diagnostics
+use `diagnostic-run` or the run API below. The ingestion kind is reserved for a
+later handler. Diagnostic completion uses `succeeded`, which does not imply a
+human-approved research decision.
 
 Workers claim one job at a time using short `FOR UPDATE SKIP LOCKED` transactions,
 renew the lease every third of its duration, and use a fresh token for each claim.
@@ -210,6 +211,106 @@ a restarted worker reclaims it after expiry. Old tokens cannot renew or finish a
 new claim. Exhausted jobs become `failed`. Future handlers must also fence and
 make their own business writes idempotent; queue leasing alone cannot guarantee
 exactly-once external calls.
+
+## Model-backed diagnostic runs
+
+Apply the new migration with the administrator URL, then repeat runtime-role
+provisioning as described above. Keep `LLM_MODE=mock` for the following demo.
+Submit a diagnostic using your project UUID:
+
+```bash
+curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  -H 'Idempotency-Key: mock-demo-1' -H 'Content-Type: application/json' \
+  -d '{"project_id":"PROJECT_UUID","question":"Verify the diagnostic adapter"}' \
+  http://127.0.0.1:8000/api/v1/runs
+uv run --locked python -m decisionflow.worker --once
+curl -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  'http://127.0.0.1:8000/api/v1/runs/RUN_UUID?project_id=PROJECT_UUID'
+```
+
+Alternatively enqueue with `uv run --locked python -m decisionflow.cli diagnostic-run
+--project-id PROJECT_UUID --key mock-demo-1`. Submission returns 202; status reads
+return the persisted result, events, attempt reservations, reported usage, and
+pause/failure details. Supply `thread_id` to reuse a thread; omit it to create one.
+A matching idempotency replay returns the same run, while a changed request or
+another active run on the same thread returns 409. Scoped mismatches return 404.
+Idempotency keys contain 1–120 letters, digits, underscores, or hyphens.
+
+The diagnostic performs two steps: a schema-validated summary, then a forced
+`diagnostic_echo` tool call. Only the exact argument `{"value":"ok"}` is accepted;
+the local response carries the original tool-call ID. No research is performed,
+and no third model call is needed. Each successful step is persisted so recovery
+can continue from the next step. Mock mode returns deterministic synthetic data
+and leaves provider usage unknown.
+
+Every dispatch requires a committed PostgreSQL reservation and a current job
+lease. Calls, retry counts, token reservations, and effective settings survive
+worker restarts. Each physical attempt remains counted, including timeouts or
+crashes with an unknown provider outcome. Reported input/output/cache/thinking
+usage is stored separately from byte-based input estimates and output allowances.
+Reported usage above the budget stops further dispatch. Estimates are not exact
+token counts or billing limits.
+
+Defaults allow 12 physical attempts per run, 40,000 estimated input tokens,
+30,000 reserved output tokens, 2,500 outputtokens per call, and up to two retries
+per step. Retries use exponential backoff plus jitter and provider retry hints.
+The 600-second active-work deadline includes retry waits and conservatively counts
+unplanned downtime; explicit quota pauses stop the active clock. Job retries and
+quota resume never reset the original run budgets.
+
+A durable provider slot allows one in-flight request for each provider-project
+label, with rolling 60-second request/input-token checks in Gemini mode. Use the
+same `PROVIDER_PROJECT_LABEL` for every process sharing a Google project. An
+uncertain dispatch retains its slot until its timeout plus a lease margin expires.
+This bounds local dispatch concurrency; it cannot cancel work already accepted by
+a remote provider. Other clients using the Google project can still consume quota.
+
+Daily quota exhaustion pauses immediately. Unknown 429s receive bounded retries
+then pause. Local rate limits/provider-busy conditions also pause and release the
+job lease. Status includes `next_retry_at` when a provider hint or local wait is
+known. Resume deliberately after that time:
+
+```bash
+curl -X POST -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  -H 'Idempotency-Key: resume-1' \
+  'http://127.0.0.1:8000/api/v1/runs/RUN_UUID/resume?project_id=PROJECT_UUID'
+uv run --locked python -m decisionflow.worker --once
+```
+
+Resume is idempotent and limited to two new resume requests per run. Failed
+budget/deadline runs cannot resume. The worker checks leases before reservation
+and before saving results; stale workers cannot change run progress or usage.
+
+### Optional live Gemini diagnostic
+
+The verified allowlist currently contains only `gemini-3.6-flash`. The official
+[model page](https://aistudio.google.com/docs/models/gemini-3.6-flash) documents
+structured output/function calling, and [Standard pricing](https://aistudio.google.com/docs/pricing#gemini-3.6-flash)
+lists free-tier text input/output (checked 2026-11-16). This does not verify that
+an arbitrary API key is unbilled. Use a non-billing-enabled AI Studio project and
+synthetic, nonconfidential inputs; free-tier data may be used to improve Google's
+products. No billing activation, paid fallback, or Google Search grounding is used.
+
+Keep real credentials in a separate runtime outside agent access. In that runtime,
+set `LLM_MODE=gemini` and supply `GEMINI_API_KEY`, then deliberately run:
+
+```bash
+uv run --locked python -m decisionflow.cli smoke-gemini --live --project-id PROJECT_UUID
+```
+
+The command announces a maximum of **two physical attempts**, with 512 output
+tokens per call and no automatic retries. It checks structured output and tool
+calling using the same durable gate and only processes its own job. Failure or
+quota pause exits nonzero; inspect the printed run ID through the status endpoint.
+The API also requires explicit `allow_live=true` for Gemini submissions. Existing
+queued runs must match the worker's configured mode/project label.
+
+The adapter explicitly uses the Developer API endpoint and supplied key, disables
+SDK retries/automatic continuation/automatic function execution, and disables
+ambient LangSmith tracing. Due to the installed LangChain SDK's backend selection,
+`GOOGLE_GENAI_USE_VERTEXAI=true` or `GOOGLE_GENAI_USE_ENTERPRISE=true` fails closed;
+remove those overrides for this runtime. No live smoke test is run by normal
+tests, CI, readiness checks, or package imports.
 
 ## Checks
 
@@ -243,15 +344,21 @@ Integration tests migrate, truncate, downgrade/re-upgrade, and create a restrict
 role in that database. Always use a disposable test server, never a database with
 valuable data. The suite covers real PostgreSQL constraints, concurrent claims,
 lease recovery and fencing, checkpoint readback, API lifecycle, runtime permissions,
-and worker/CLI processes. Live Gemini tests will require separate explicit opt-in.
+and worker/CLI processes. Live Gemini tests require separate explicit opt-in.
+
+GitHub Actions runs a locked install, dependency checks, Ruff, mypy, offline unit
+and disposable PostgreSQL integration tests, package builds, and a runtime Docker
+build. Actions and the database image are pinned to immutable revisions; PR jobs
+receive no provider secrets and never call Gemini.
 
 ## Configuration and secrets
 
 Configuration lives in `decisionflow.config.Settings` and is read only when
 instantiated. Environment variables override the optional local `.env` file.
 [.env.example](.env.example) lists the supported settings. Mock mode is the default;
-selecting Gemini mode requires a nonempty `GEMINI_API_KEY`. This stage validates
-configuration only and makes no LLM calls.
+selecting Gemini mode requires a nonempty `GEMINI_API_KEY`. Model calls occur only
+in explicitly submitted diagnostic work. Configuration and health checks make no
+model requests.
 
 Never commit a real key or paste it into chat. `.env` is ignored by Git, but files
 and environment variables remain readable by processes with workspace access.
