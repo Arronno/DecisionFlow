@@ -686,3 +686,43 @@ Phase 2 research orchestration remains separate work.
 Stage 5 primary references: [Gemini model](https://aistudio.google.com/docs/models/gemini-3.6-flash),
 [Standard pricing](https://aistudio.google.com/docs/pricing#gemini-3.6-flash),
 and [LangChain Gemini reference](https://reference.langchain.com/python/langchain-google-genai/chat_models/ChatGoogleGenerativeAI).
+
+
+## Phase 2 delivery stages
+
+Continue with separately reviewable increments and user-created commits:
+1. Research/report contracts, deterministic reference validation, and bounded typed state.
+2. Executable LangGraph nodes, mock research-role adapters, branch joins, and bounded routing.
+3. Safe research fetching/discovery, persisted source snapshots/evidence, and caching.
+4. Research worker/checkpoint integration, scoped submission/status/report endpoints, and recovery.
+5. End-to-end complete/partial/contradictory/insufficient-evidence evaluation and documentation.
+
+Phase 2 Stage 1 completed (2026-11-17): added bounded Pydantic contracts for
+research plans and allowlisted tool requests, source/evidence references,
+analysis, verification, recommendations/abstention, proposed tickets, and usage.
+Identifiers and citations must resolve consistently; every report claim has an
+explicit assessment. Citation presence alone never marks a fact supported.
+Unsupported/contradicted/uncertain critical facts require insufficient-evidence
+coverage and abstention. Proposed ticket references reject dangling dependencies
+and cycles; these are proposals only, with no ticket persistence or external action.
+
+Evidence excerpts preserve original whitespace. Explicit snapshot validation
+checks exact excerpt occurrence in supplied stored text; this does not prove
+semantic support or locator accuracy. Source fetching, DNS/redirect checks, and
+domain allowlisting remain Stage 3 responsibilities; URL shape validation does
+not authorize network access.
+
+Added typed, schema/prompt-versioned workflow state, canonical execution-scope
+validation, separate branch evidence/error channels, and a deterministic evidence
+reducer. Evidence is deduplicated and sorted by stable ID, rejects conflicting
+content rather than overwriting it, and is capped at 64 items per channel. State
+validation produces JSON-safe checkpoints capped at 200,000 serialized bytes and
+can enforce the original project/thread/run scope. Credentials, clients, ORM
+entities, and arbitrary extra state fields are not supported payload fields.
+
+Validation: 43 new offline contract/state tests, plus the 50 existing offline
+unit tests; Ruff lint/format, strict mypy, and distribution builds. Database
+integration tests are unchanged and remain opt-in; no database or Gemini calls
+were needed for this isolated domain/state increment. No dependency changes.
+Executable graph nodes, actual checkpoint execution, and research/report API
+wiring remain the next stages. Stop here for user review and commit.

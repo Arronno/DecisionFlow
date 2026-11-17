@@ -1,12 +1,50 @@
 # DecisionFlow
 
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Uvicorn](https://img.shields.io/badge/Uvicorn-4051B5?style=flat-square&logo=python&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white)
+![pydantic-settings](https://img.shields.io/badge/pydantic_settings-E92063?style=flat-square&logo=pydantic&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langgraph&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-000000?style=flat-square&logo=modelcontextprotocol&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![pgvector](https://img.shields.io/badge/pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-D71F00?style=flat-square&logo=sqlalchemy&logoColor=white)
+![Alembic](https://img.shields.io/badge/Alembic-6BA81E?style=flat-square)
+![Psycopg](https://img.shields.io/badge/Psycopg-3-336791?style=flat-square&logo=postgresql&logoColor=white)
+![FastEmbed](https://img.shields.io/badge/FastEmbed-DC244C?style=flat-square)
+![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)
+![MiniLM](https://img.shields.io/badge/all--MiniLM--L6--v2-FFD21E?style=flat-square&logo=huggingface&logoColor=black)
+![pypdf](https://img.shields.io/badge/pypdf-006699?style=flat-square)
+![python-multipart](https://img.shields.io/badge/python_multipart-3776AB?style=flat-square)
+![Beautiful Soup](https://img.shields.io/badge/Beautiful_Soup_4-59666C?style=flat-square)
+![HTTPX](https://img.shields.io/badge/HTTPX-2B5B84?style=flat-square)
+![jsonschema](https://img.shields.io/badge/jsonschema-000000?style=flat-square&logo=json&logoColor=white)
+![uv](https://img.shields.io/badge/uv-DE5FE9?style=flat-square&logo=uv&logoColor=white)
+![uv_build](https://img.shields.io/badge/uv__build-DE5FE9?style=flat-square&logo=uv&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![pytest-asyncio](https://img.shields.io/badge/pytest_asyncio-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![Ruff](https://img.shields.io/badge/Ruff-D7FF64?style=flat-square&logo=ruff&logoColor=261230)
+![mypy](https://img.shields.io/badge/mypy-2A6DB2?style=flat-square&logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
+![GitHub Codespaces](https://img.shields.io/badge/GitHub_Codespaces-181717?style=flat-square&logo=github&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 1, Stage 5 — durable diagnostic runs, mock/Gemini adapters,
-persistent budgets/rate limits, and CI. Research workflows arrive in Phase 2.
+**Status:** Phase 2, Stage 1 — research/report contracts and bounded workflow state.
+The API still runs foundation diagnostics; the executable research graph is next.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
+
+The badges cover the full planned stack. LangGraph orchestration, MCP tools,
+document ingestion, and embedding/retrieval features arrive in later phases;
+GitHub Codespaces is optional. Exact installed versions are in [uv.lock](uv.lock).
 
 ## Development setup
 
