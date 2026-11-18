@@ -37,14 +37,38 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 2, Stage 1 — research/report contracts and bounded workflow state.
-The API still runs foundation diagnostics; the executable research graph is next.
+**Status:** Phase 2, Stage 2 — executable LangGraph research workflow with mock
+roles and fixture evidence. The API/worker still run foundation diagnostics;
+safe network research and production graph wiring are the next stages.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
-The badges cover the full planned stack. LangGraph orchestration, MCP tools,
-document ingestion, and embedding/retrieval features arrive in later phases;
-GitHub Codespaces is optional. Exact installed versions are in [uv.lock](uv.lock).
+The badges cover the full planned stack. The LangGraph workflow currently uses
+mock fixtures; MCP tools, document ingestion, and embedding/retrieval arrive in
+later phases. GitHub Codespaces is optional. Exact installed versions are in
+[uv.lock](uv.lock).
+
+## Mock research workflow
+
+Run the executable graph without a database, API key, or network access:
+
+```bash
+uv run --locked python -m decisionflow.workflow.demo --scenario complete
+uv run --locked python -m decisionflow.workflow.demo --scenario repair
+```
+
+Available fixtures: `complete`, `partial`, `repair`, `contradictory`, and
+`insufficient`. Output contains a validated JSON decision brief plus mock role/tool
+counters. Normal execution uses four mock role calls; the repair fixture uses six.
+The data and assessments are synthetic, and provider usage remains zero/unknown.
+
+The graph runs planner → parallel external/knowledge branches → evidence join →
+analysis → verification → bounded repair or synthesis → report validation.
+`awaiting_review` means the fixture report is ready; human review interrupts,
+real research, and API/worker integration arrive in later stages.
+
+See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
+recovery, and how this differs from the existing durable model diagnostic.
 
 ## Development setup
 

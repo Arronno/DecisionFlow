@@ -726,3 +726,44 @@ integration tests are unchanged and remain opt-in; no database or Gemini calls
 were needed for this isolated domain/state increment. No dependency changes.
 Executable graph nodes, actual checkpoint execution, and research/report API
 wiring remain the next stages. Stop here for user review and commit.
+
+
+Phase 2 Stage 2 completed (2026-11-18): locked LangGraph 1.2.22 and added an
+executable graph with separate planner, analysis, verification, and synthesis
+mock roles. External evidence and the knowledge placeholder run in parallel;
+a list-form join waits for both. Known source failures preserve sibling evidence;
+unexpected infrastructure failures propagate for checkpoint recovery. Typed state
+now includes immutable execution limits, deadline/counters, source references,
+branch metadata, pending requests, coverage, and a mock usage snapshot.
+
+Routing permits bounded targeted research and at most one schema repair per role
+node. Normal fixtures use four mock role calls; useful research repair uses six.
+Role/tool/round/deadline/timeout/cancellation limits are independent of the graph's
+recursion limit. Insufficient remaining repair budget routes to synthesis without
+additional research; unresolved critical facts require abstention. Report
+validation checks exact stored excerpts and forbids replacing verified artifacts,
+coverage, provenance, timestamps, or usage during synthesis.
+
+Compilation requires an explicit checkpointer. Execution keys include project,
+conversation thread, and run IDs. Scope/question/prompt/limit changes are rejected
+on resume, and a fresh invocation cannot overwrite existing checkpoints. Added
+an offline InMemorySaver demo and a real PostgreSQL checkpointer integration test
+that reopens connections, rebuilds the graph, and resumes failed work without
+repeating the completed parallel branch or planner. Report-ready graphs end with
+awaiting_review; actual review interrupts/approval remain Phase 4.
+
+This stage is mock-only: no network fetching, Gemini research calls, report API,
+or worker wiring. Mock counters cover checkpointed node updates; a failed node
+can replay and these counters are not the durable provider-attempt ledger.
+Production graph calls must be wired through the existing PostgreSQL budget gate
+and worker lease checks in Stage 4. Real source persistence/fetch policy is Stage 3.
+Added an offline scenario CLI and workflow architecture/reading documentation.
+
+Validated 162 tests: 93 existing offline unit tests, 30 graph tests, and 39 real
+PostgreSQL integration tests. Covered complete/partial/repair/contradictory/
+insufficient fixtures, schema repair, independent bounds, branch scheduling,
+timeouts/cancellation, report tampering, scope isolation, and memory/PostgreSQL
+checkpoint recovery. Ruff, strict mypy, locked dependency checks, distribution
+builds, and a network-disabled non-root container demo were also verified.
+Tests used synthetic credentials and a disposable database; no live model calls.
+Stop for user review and commit before Stage 3 safe research implementation.

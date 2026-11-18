@@ -5,7 +5,15 @@ from collections.abc import Mapping
 from typing import Annotated, Literal, Required, TypedDict
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, JsonValue, StringConstraints, TypeAdapter, with_config
+from pydantic import (
+    AwareDatetime,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    TypeAdapter,
+    with_config,
+)
 
 from decisionflow.domain.research import (
     Analysis,
@@ -14,9 +22,12 @@ from decisionflow.domain.research import (
     Question,
     ResearchError,
     ResearchPlan,
+    SourceReference,
+    ToolRequest,
     UsageSummary,
     Verification,
 )
+from decisionflow.workflow.contracts import WorkflowLimits
 
 type EvidenceMap = dict[str, dict[str, JsonValue]]
 MAX_EVIDENCE = 64
@@ -48,6 +59,19 @@ class ResearchState(TypedDict, total=False):
     project_id: Required[str]
     thread_id: Required[str]
     run_id: Required[str]
+    execution_limits: WorkflowLimits
+    as_of: AwareDatetime
+    deadline_at: AwareDatetime
+    role_calls: Annotated[int, Field(ge=0, le=100)]
+    role_trace: Annotated[list[str], Field(max_length=100)]
+    tool_calls: Annotated[int, Field(ge=0, le=32)]
+    pending_requests: Annotated[tuple[ToolRequest, ...], Field(max_length=8)]
+    external_tool_calls: Annotated[int, Field(ge=0, le=8)]
+    knowledge_tool_calls: Annotated[int, Field(ge=0, le=8)]
+    external_references: Annotated[list[SourceReference], Field(max_length=32)]
+    knowledge_references: Annotated[list[SourceReference], Field(max_length=32)]
+    references: Annotated[list[SourceReference], Field(max_length=32)]
+    coverage: Literal["complete", "partial", "insufficient_evidence"]
     plan: ResearchPlan
     external_evidence: Annotated[EvidenceMap, merge_evidence]
     knowledge_evidence: Annotated[EvidenceMap, merge_evidence]
