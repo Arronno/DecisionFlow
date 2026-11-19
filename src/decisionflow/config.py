@@ -71,6 +71,27 @@ class Settings(BaseSettings):
             raise ValueError("GEMINI_MODEL must be the verified gemini-3.6-flash model")
         return self
 
+    research_allowed_hosts: tuple[str, ...] = ("en.wikipedia.org",)
+    research_curated_urls: tuple[str, ...] = ()
+    research_cache_seconds: int = Field(default=3600, ge=0, le=86400)
+    research_timeout_seconds: float = Field(default=15, gt=0, le=60)
+    research_max_bytes: int = Field(default=1_000_000, ge=1, le=2_000_000)
+    research_max_characters: int = Field(default=50_000, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def validate_research_policy(self) -> Self:
+        from decisionflow.research.fetch import FetchPolicy, ResearchFailure
+
+        policy = FetchPolicy(hosts=self.research_allowed_hosts)
+        if len(self.research_curated_urls) > 16:
+            raise ValueError("At most 16 curated source URLs are supported")
+        try:
+            for url in self.research_curated_urls:
+                policy.canonical(url)
+        except ResearchFailure:
+            raise ValueError("Curated URL is outside the research allowlist") from None
+        return self
+
     external_actions_enabled: Literal[False] = False
 
     @model_validator(mode="after")

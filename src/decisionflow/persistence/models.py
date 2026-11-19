@@ -178,3 +178,39 @@ class ProviderGate(Base):
     active_attempt: Mapped[UUID | None]
     active_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Source(Identity, Base):
+    """Append-only extracted source versions; cache hits never rewrite snapshots."""
+
+    __tablename__ = "sources"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    canonical_url: Mapped[str] = mapped_column(String(2048))
+    final_url: Mapped[str] = mapped_column(String(2048))
+    title: Mapped[str] = mapped_column(String(200))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[str] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("id", "project_id", name="source_scope"),
+        CheckConstraint("length(snapshot) BETWEEN 1 AND 100000", name="source_size"),
+        Index("source_cache", "project_id", "canonical_url", "fetched_at"),
+    )
+
+
+class Evidence(Identity, Base):
+    __tablename__ = "evidence"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    run_id: Mapped[UUID] = mapped_column(index=True)
+    source_id: Mapped[UUID] = mapped_column(index=True)
+    excerpt: Mapped[str] = mapped_column(Text)
+    locator: Mapped[str] = mapped_column(String(200))
+    relevance: Mapped[float] = mapped_column(Float)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        ForeignKeyConstraint(["source_id", "project_id"], ["sources.id", "sources.project_id"]),
+        UniqueConstraint("run_id", "source_id", name="evidence_replay"),
+        CheckConstraint("length(excerpt) BETWEEN 1 AND 1200", name="evidence_size"),
+        CheckConstraint("relevance BETWEEN 0 AND 1", name="evidence_relevance"),
+    )

@@ -8,6 +8,7 @@ license = "MIT"
 dependencies = [
     "alembic>=1.20.1,<2",
     "fastapi>=0.162.4,<1",
+    "httpx>=0.28.1,<1",
     "langchain-google-genai>=4.4.3,<5",
     "langgraph>=1.2.20,<2",
     "langgraph-checkpoint-postgres>=3.2,<4",

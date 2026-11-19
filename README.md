@@ -37,9 +37,9 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 2, Stage 2 — executable LangGraph research workflow with mock
-roles and fixture evidence. The API/worker still run foundation diagnostics;
-safe network research and production graph wiring are the next stages.
+**Status:** Phase 2, Stage 3 — safe HTTPS research tools, bounded discovery,
+project-scoped source snapshots, evidence persistence, and caching. The executable
+LangGraph demo uses mock fixtures; API/worker graph integration is the next stage.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -65,10 +65,25 @@ The data and assessments are synthetic, and provider usage remains zero/unknown.
 The graph runs planner → parallel external/knowledge branches → evidence join →
 analysis → verification → bounded repair or synthesis → report validation.
 `awaiting_review` means the fixture report is ready; human review interrupts,
-real research, and API/worker integration arrive in later stages.
+and API/worker integration arrive in later stages. Persisted research tools are
+available for graph injection; the demo deliberately keeps using fixture tools.
 
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
 recovery, and how this differs from the existing durable model diagnostic.
+
+## Research tools
+
+The graph can receive `PersistedResearchTools.from_settings(database, scope, settings)`
+for a server-selected project/thread/run. It supports allowlisted HTTPS URLs,
+operator-curated documentation URLs, and Wikipedia discovery followed by article
+fetching. Apply the new schema with `uv run alembic upgrade head` before using it.
+This stage adds no research API route or live model calls.
+
+Configure exact hosts and curated URLs in `.env` using JSON arrays; the default
+allowlist contains only `en.wikipedia.org`. Sources outside it return policy errors.
+HTML and UTF-8 text are supported; compressed responses and PDFs are rejected.
+See [research tool details](docs/research-tools.md) for policy, cache semantics,
+limitations, and a suggested code reading order.
 
 ## Development setup
 

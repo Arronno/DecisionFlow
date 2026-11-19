@@ -195,6 +195,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "langchain-google-genai" },
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
@@ -218,6 +219,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1,<2" },
     { name = "fastapi", specifier = ">=0.162.4,<1" },
+    { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "langchain-google-genai", specifier = ">=4.4.3,<5" },
     { name = "langgraph", specifier = ">=1.2.20,<2" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3.2,<4" },

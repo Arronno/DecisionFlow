@@ -767,3 +767,40 @@ checkpoint recovery. Ruff, strict mypy, locked dependency checks, distribution
 builds, and a network-disabled non-root container demo were also verified.
 Tests used synthetic credentials and a disposable database; no live model calls.
 Stop for user review and commit before Stage 3 safe research implementation.
+
+Phase 2 Stage 3 completed (2026-11-19): added a centralized allowlisted HTTPS
+fetch service with all-address public-IP validation, literal-IP dialing, original
+Host/TLS certificate hostname, manual bounded redirects, fresh credential-free
+clients, disabled ambient proxy use, and total download deadlines. UTF-8 HTML,
+plain text and Markdown extraction is byte/character bounded. Compressed responses
+are refused before decompression; PDF extraction remains the ingestion phase.
+
+Added bounded operator-curated URL discovery and Wikipedia public API title search,
+followed by article fetching; search snippets are not evidence. Expected fetch
+failures become structured errors while successful sibling sources are retained.
+LangChain-compatible tool schemas and a bounded dispatcher validate the full call
+batch before effects and link results to tool call IDs, without an autonomous loop.
+
+Migration 0003 adds project-scoped source versions and evidence with composite
+foreign keys, replay uniqueness and update-protection triggers. Source snapshots
+retain canonical/final URLs, titles, timestamps and extracted-text SHA-256 hashes.
+A project/URL TTL cache reuses recent snapshots across runs; refreshes append new
+versions, including unchanged hashes. A run pins its first snapshot/evidence per
+URL across recovery. Advisory locks serialize concurrent fetches. Evidence records
+exact leading excerpts and character locators; initial relevance is zero, not a
+semantic assessment. Snapshot reads require attachment to the authorized run.
+
+PersistedResearchTools implements the graph boundary and validates existing
+project/thread/run scope. The demo remains offline and mock-based. Research worker,
+provider-gate integration and scoped report API routes remain Stage 4; local
+document retrieval remains Phase 3. Updated configuration examples, README and
+research tool documentation without changing the README badge presentation.
+
+Validated 205 tests: 160 offline tests and 45 real PostgreSQL integration tests.
+Coverage includes SSRF/address mixtures, redirects/rebinding, body/type/time limits,
+real HTTPX TCP/TLS hostname behavior, bounded LangChain dispatch, immutable snapshots,
+cache refresh/replay, concurrency, cross-project denial and graph-to-storage execution.
+Ruff, strict mypy, dependency compatibility, distribution builds and runtime Docker
+builds passed. Tests used fake external HTTP/DNS, synthetic credentials and a
+separate disposable database; no live research or Gemini requests were made.
+Stop for user review and commit before Stage 4 worker/API integration.

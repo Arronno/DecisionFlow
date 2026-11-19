@@ -68,7 +68,9 @@ before its checkpoint can replay; these counters are not a durable provider-atte
 ledger. Stage 4 must route live adapters through the existing PostgreSQL reservation
 gate and worker lease checks. This stage has no live research-role adapter and
 records no fabricated provider token usage. Source snapshots stay in the tool
-boundary, outside checkpoint state; production snapshot persistence is Stage 3.
+boundary, outside checkpoint state; production snapshot persistence is implemented by the Stage 3
+[`PersistedResearchTools`](../src/decisionflow/research/tools.py) adapter.
+See [research tools](research-tools.md) for network policy and storage.
 
 ## Code reading order
 
