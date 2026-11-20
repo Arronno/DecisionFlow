@@ -1,7 +1,7 @@
-"""Checkpointed mock research graph. Production worker/provider wiring is a later stage."""
+"""Bounded checkpointed research graph with injectable role, tool and execution guards."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -58,7 +58,11 @@ class ResearchWorkflow:
         limits: WorkflowLimits | None = None,
         clock: Callable[[], datetime] | None = None,
         cancel: asyncio.Event | None = None,
+        usage_reader: Callable[[], Awaitable[UsageSummary]] | None = None,
+        execution_guard: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
+        self.usage_reader = usage_reader
+        self.execution_guard = execution_guard
         self.scope = scope
         self.question = question.strip()
         self.roles, self.tools = roles, tools
@@ -201,11 +205,16 @@ class ResearchWorkflow:
         self.checked(data)
         return {key: value for key, value in data.items() if key not in state}
 
+    async def authorize(self) -> None:
+        if self.execution_guard is not None:
+            await self.execution_guard()
+
     async def model_step(self, state: ResearchState, role: Role, field: str) -> dict[str, Any]:
         data = self.checked(state)
         calls, trace = int(data["role_calls"]), list(data["role_trace"])
         for repair in (False, True):
             try:
+                await self.authorize()
                 timeout = self.guard(data)
                 if calls >= self.limits.max_role_calls:
                     raise WorkflowStopped("role_budget_exhausted")
@@ -214,12 +223,17 @@ class ResearchWorkflow:
                 async with asyncio.timeout(timeout):
                     raw = await self.roles.invoke(role, data, repair=repair)
                 self.guard(data)
+                usage = await self.usage_reader() if self.usage_reader is not None else None
+                if usage is not None and role == "synthesis" and isinstance(raw, dict):
+                    raw = {**raw, "usage": usage.model_dump(mode="json")}
                 artifact = SCHEMAS[role].model_validate(raw)
                 patch = {
                     field: artifact.model_dump(mode="json"),
                     "role_calls": calls,
                     "role_trace": trace,
                 }
+                if usage is not None:
+                    patch["budget_snapshot"] = usage.model_dump(mode="json")
                 try:
                     self.checked({**data, **patch})
                 except ValueError:

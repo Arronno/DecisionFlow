@@ -230,6 +230,43 @@ class Gate:
                 raise LostClaim
             attempt.latency_ms = latency
             attempt.finished_at = now
+            if result is not None:
+                attempt.usage_details = {
+                    k: v
+                    for k, v in result.usage.items()
+                    if k
+                    in (
+                        "input_tokens",
+                        "output_tokens",
+                        "total_tokens",
+                        "input_token_details",
+                        "output_token_details",
+                    )
+                }
+                attempt.actual_input_tokens = result.usage.get("input_tokens")
+                attempt.actual_output_tokens = result.usage.get("output_tokens")
+            if failure and result is not None:
+                all_attempts = (
+                    await session.scalars(select(LLMAttempt).where(LLMAttempt.run_id == run.id))
+                ).all()
+                if (
+                    sum(
+                        max(a.reserved_input_tokens, a.actual_input_tokens or 0)
+                        for a in all_attempts
+                    )
+                    > reservation.config["max_input"]
+                    or sum(
+                        max(a.reserved_output_tokens, a.actual_output_tokens or 0)
+                        for a in all_attempts
+                    )
+                    > reservation.config["max_output"]
+                ):
+                    attempt.outcome = "ambiguous" if failure.ambiguous else "failed"
+                    attempt.error_category = failure.category
+                    if not failure.ambiguous:
+                        gate.active_attempt = gate.active_until = None
+                    stop(run, session, now, Halt("reported_budget_exhausted"))
+                    return False
             if failure:
                 attempt.outcome = "ambiguous" if failure.ambiguous else "failed"
                 attempt.error_category = failure.category
@@ -269,21 +306,6 @@ class Gate:
                 return True
             assert result is not None
             attempt.outcome = "succeeded"
-            allowed = {
-                k: v
-                for k, v in result.usage.items()
-                if k
-                in (
-                    "input_tokens",
-                    "output_tokens",
-                    "total_tokens",
-                    "input_token_details",
-                    "output_token_details",
-                )
-            }
-            attempt.usage_details = allowed
-            attempt.actual_input_tokens = result.usage.get("input_tokens")
-            attempt.actual_output_tokens = result.usage.get("output_tokens")
             gate.active_attempt = gate.active_until = None
             gate.cooldown_until = None
             all_attempts = (

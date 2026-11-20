@@ -804,3 +804,53 @@ Ruff, strict mypy, dependency compatibility, distribution builds and runtime Doc
 builds passed. Tests used fake external HTTP/DNS, synthetic credentials and a
 separate disposable database; no live research or Gemini requests were made.
 Stop for user review and commit before Stage 4 worker/API integration.
+
+Phase 2 Stage 4 completed (2026-11-20): wired research execution into the durable
+worker while retaining diagnostic workflow compatibility. Submission snapshots
+workflow identity, graph limits and research policy without secrets. Added scoped,
+operator-authenticated research submission/status/report/resume routes under
+/api/v1/research/runs. Idempotency detects cross-workflow reuse; pending reports
+return 409 and unknown/wrong-project research runs return 404. Validated briefs
+are persisted in existing run results and finish at awaiting_review; actual review
+interrupts, approvals and external writes remain Phase 4. No migration is required.
+
+Research execution uses PostgreSQL checkpoints with lease-token fencing on both
+checkpoint and pending-write commits. Worker/tool/model/finalization paths check
+ownership. Durable role response caching preserves completed provider work across
+a crash before checkpoint advancement; a completed final checkpoint can finalize
+the run without repeating synthesis. Infrastructure failures retain pending graph
+work for the queue's bounded retry, while shutdown allows lease expiry/reclaim.
+Ambiguous physical dispatches stay counted; remote exactly-once delivery is not
+claimed. A virtual graph clock preserves the durable active allowance across
+explicit quota pauses, without resetting the original budget on resume.
+
+Added distinct planner/analysis/verification/synthesis Gemini prompts and
+single-physical-request structured adapters, with untrusted context in user data,
+disabled tracing/hidden retries/continuation/function execution, and one bounded
+schema/JSON repair. The existing PostgreSQL gate wraps every physical role attempt,
+reserving for the full context, role instructions and response schema. Rejected
+responses retain reported usage and can exhaust the original budgets. Server code
+fills report usage from the durable ledger after synthesis; unavailable provider
+counts remain unknown. Retryable provider failures pause for deliberate bounded
+resume instead of sleeping inside a node. The conservative default input budget
+may stop larger/retried reports; new-run budget increases remain operator choices.
+
+Mock worker runs persist clearly synthetic source snapshots/evidence through the
+real storage service and never construct HTTP/Gemini clients. Live execution
+requires explicit consent and the existing verified model configuration. Current
+host restrictions intersect the frozen allowlist and current resource limits may
+tighten fetch limits, so recovery cannot broaden network permissions. Added API,
+worker/recovery and reading-order documentation; preserved README badge styling.
+
+Validated 224 tests: 168 offline tests and 56 real PostgreSQL integration tests.
+New coverage includes research API auth/scope/idempotency, persisted mock sources,
+server-owned usage, schema repairs, quotas/resume, original budgets/deadlines,
+provider configuration changes, stale checkpoint claims, rejected-response usage,
+recovery with a new connection pool/replacement claim, and final-checkpoint recovery.
+The real Gemini SDK was exercised only against an in-memory HTTP transport for
+all four roles, quota classification, malformed JSON and single-request behavior.
+Ruff, formatting, strict mypy, dependency compatibility, distribution builds and
+non-root/network-disabled Docker API/worker smoke checks passed. No real-key model
+or external research requests were made. The temporary test database was separate
+from application data.
+Stop for user review and commit before Stage 5 end-to-end evaluations/documentation.

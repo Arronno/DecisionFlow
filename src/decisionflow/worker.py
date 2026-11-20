@@ -1,4 +1,4 @@
-"""One active job per worker. Diagnostic-only until workflow handlers arrive."""
+"""One active job per worker, with fenced diagnostic and research handlers."""
 
 import asyncio
 import logging
@@ -9,10 +9,11 @@ from uuid import uuid4
 
 from decisionflow.config import Settings
 from decisionflow.llm.diagnostic import execute as execute_diagnostic
-from decisionflow.llm.gate import LostClaim
+from decisionflow.llm.gate import LostClaim, owned
 from decisionflow.logging import configure_logging
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.queue import Claim, Queue
+from decisionflow.workflow.execution import execute as execute_research
 
 logger = logging.getLogger("decisionflow.worker")
 Handler = Callable[[Claim], Awaitable[None]]
@@ -82,7 +83,13 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                     if claim.kind == "run":
 
                         async def model_handler(claim: Claim) -> None:
-                            await execute_diagnostic(database, claim)
+                            async with database.sessions.begin() as session:
+                                run, _ = await owned(session, claim)
+                                research = run.effective_config.get("workflow") == "research"
+                            if research:
+                                await execute_research(database, claim)
+                            else:
+                                await execute_diagnostic(database, claim)
 
                         task = asyncio.create_task(process_claim(queue, claim, model_handler))
                     else:

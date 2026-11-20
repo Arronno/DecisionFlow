@@ -1,8 +1,9 @@
 # Safe research collection
 
 Phase 2, Stage 3 implements the graph's research tool interface. The offline demo
-still uses fixture tools. API/worker wiring, durable provider accounting for graph
-roles, and report endpoints belong to Stage 4. No Gemini key is needed for tests.
+still uses fixture tools. Stage 4 connects the persisted tool boundary to the
+worker and research API with durable provider accounting. No Gemini key is needed
+for mock execution or tests.
 
 ## Configuration and use
 
@@ -88,8 +89,8 @@ Only sources actually attached to the current run can be read by `snapshots()`.
 Local knowledge requests return no matches until document retrieval is implemented
 in Phase 3. Infrastructure/database errors propagate for recovery; expected policy,
 timeout, unavailable-source and unsupported-content errors become tool errors.
-The provider budget gate must still wrap model roles when Stage 4 wires production
-execution. Mock semantic assessments in tests establish workflow behavior only.
+Stage 4 wraps research roles with the durable provider budget gate and fences
+checkpoint writes against worker lease tokens. Mock semantic assessments in tests establish workflow behavior only.
 
 ## Reading order
 

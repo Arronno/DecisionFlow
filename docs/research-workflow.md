@@ -1,14 +1,15 @@
-# Research workflow — Phase 2, Stage 2
+# Research workflow — Phase 2, Stages 2–4
 
-This stage executes a real LangGraph graph with synthetic roles and tool results.
-It does not fetch URLs or perform model inference. Existing API diagnostic runs
-continue to use the Phase 1 worker path; graph/API/worker wiring is Stage 4.
+The graph supports injected synthetic or Gemini roles and persisted source tools.
+The standalone demo remains entirely synthetic and offline. Stage 4 connects the
+graph to the worker and scoped research API; existing diagnostic runs keep their
+Phase 1 path.
 
 ```mermaid
 flowchart TD
     Start --> Prepare[Validate scope and deadline]
     Prepare --> Planner
-    Planner --> External[External fixture evidence]
+    Planner --> External[External source collection]
     Planner --> Knowledge[Knowledge placeholder]
     External --> Join[Join both branches]
     Knowledge --> Join
@@ -60,17 +61,83 @@ The CLI demo explicitly uses `InMemorySaver`, which loses state on process exit.
 The PostgreSQL integration test rebuilds the graph with fresh checkpointer
 connections and resumes a failed parallel branch without rerunning its successful
 sibling or planner. Production callers can pass the existing `checkpoint_saver`
-context, but worker leases and provider dispatch are not wired into this graph yet.
+context. Stage 4 adds queue lease fencing and durable provider reservations.
 The final report-ready state is a graph endpoint, not a human-review interrupt.
 
-Mock role-call counters describe completed graph node updates. A node interrupted
-before its checkpoint can replay; these counters are not a durable provider-attempt
-ledger. Stage 4 must route live adapters through the existing PostgreSQL reservation
-gate and worker lease checks. This stage has no live research-role adapter and
-records no fabricated provider token usage. Source snapshots stay in the tool
-boundary, outside checkpoint state; production snapshot persistence is implemented by the Stage 3
-[`PersistedResearchTools`](../src/decisionflow/research/tools.py) adapter.
+The standalone mock role-call counters describe completed graph node updates,
+not physical attempts. Production worker execution uses a separate durable ledger
+for every physical attempt, including failures, ambiguous requests and repairs.
+Missing provider token counts remain unknown. Source snapshots stay outside graph
+checkpoint state in the [persisted source adapter](../src/decisionflow/research/tools.py).
 See [research tools](research-tools.md) for network policy and storage.
+
+## Durable worker and API
+
+`POST /api/v1/research/runs` accepts the same project/thread/question/allow_live
+shape as diagnostic submission and requires an `Idempotency-Key` header. Submission
+atomically creates the run, job and queued event. Replays return the same run;
+changing workflow, question, thread or live consent under the same key returns 409.
+Only one active run is allowed on a thread. Every endpoint requires the operator
+token; project IDs scope lookups within this single-operator deployment.
+
+`GET /api/v1/research/runs/{id}?project_id={uuid}` returns status, ordered events
+and durable usage, omitting internal role response caches. The `/report` suffix
+returns a validated `DecisionBrief` once the run is `awaiting_review`; pending or
+failed reports return 409, and mismatched project/run lookups return 404. The brief
+is persisted in the run result and remains draft material; approval, ticket writes
+and actual human-review interrupts arrive in Phase 4. No new migration is needed
+for Stage 4: it uses existing run/result/attempt and source tables.
+
+The worker dispatches by the run's frozen workflow identity. Research runs compile
+the graph with PostgreSQL checkpoints under a project/thread/run key. Checkpoint
+and pending-write commits hold the job row lock after checking the current lease
+owner/token/expiry, so a stale worker cannot advance replacement work. Tools check
+ownership before and after collection; model reservations and report finalization
+are fenced too. Worker heartbeat failure cancels in-flight work. Unexpected local
+infrastructure errors leave graph work pending and use the queue's bounded retry;
+a graceful worker shutdown leaves its claim to expire and be reclaimed.
+
+Every role response is saved under its role/round/schema-repair key before graph
+checkpoint advancement. Recovery reuses completed responses, including a crash
+between the model response transaction and the graph checkpoint. A crash after the
+final graph checkpoint can still finalize the run without repeating model calls.
+Responses with no recorded result stay conservatively charged as ambiguous; the
+provider slot remains blocked through its uncertainty margin. Exactly-once remote
+provider delivery is not promised after an ambiguous network/process failure.
+
+The PostgreSQL gate enforces the original physical-call/input/output budgets,
+provider-wide concurrency/rate limits and active-time deadline. Input reservations
+include role instructions, contract schema and serialized context. Actual usage,
+when provided, is retained even for a rejected response and may stop the run if it
+exceeds the reservation. The report's usage is filled by deterministic server code
+after synthesis, not accepted as a model accounting claim. Schema/JSON repairs
+consume physical attempts. The conservative default input budget can stop a larger
+report or retry; increasing it is an explicit operator setting for a new run.
+
+Quota or retryable provider failures pause explicitly rather than sleeping inside
+a graph node. Read `stop_reason` and `next_retry_at`, then POST the same run's
+`/resume?project_id={uuid}` with a fresh idempotency key after its retry time. Resume
+is limited to two and preserves all original budgets, completed checkpoints and
+source evidence. A virtual graph clock counts the durable active allowance;
+explicit pause time is excluded. Downtime after an unannounced process crash is
+conservatively counted until the next worker recovers the claim.
+
+Mock mode creates no HTTP or Gemini client: it uses mock roles and a fixture fetcher
+through the actual project-scoped source/evidence persistence service. Mock output
+always declares its synthetic scope. Gemini mode requires the existing explicit
+live consent, configured key and allowlisted model. Role prompts are distinct, and
+all question/source/prior-output data is placed in an untrusted user payload.
+There is one SDK request per invocation, with hidden retries, continuation and
+server-side function execution disabled. Research collection is dispatched from
+validated planner/verification contracts, not an autonomous model tool loop.
+The separate Stage 3 LangChain tool dispatcher remains available for explicit
+linked tool-call integration.
+
+Limits and research policy are snapshotted without secrets. A provider mode/label
+change fails the run before dispatch. Current host restrictions intersect the
+original allowlist and current resource limits can tighten the frozen fetch limits;
+resuming cannot silently broaden network permission. No live Gemini or external
+research requests are made by the test suite.
 
 ## Code reading order
 
@@ -79,7 +146,10 @@ See [research tools](research-tools.md) for network policy and storage.
 3. `workflow/contracts.py`: execution scope, limits, and role/tool boundaries.
 4. `workflow/mock.py`: explicit synthetic scenarios.
 5. `workflow/graph.py`: nodes, fan-out/join, routing, guards, and validation.
-6. `workflow/demo.py`: standalone offline runner.
+6. `workflow/execution.py`: fenced checkpoints, role response cache and worker execution.
+7. `workflow/roles.py`: role-specific Gemini prompts and single-attempt calls.
+8. `api/research.py`: scoped submission, status, report and resume routes.
+9. `workflow/demo.py`: standalone offline runner.
 
 Run `uv run --locked pytest tests/workflow -v` for graph behavior, including
 parallel scheduling, bounded repair, invalid outputs, timeout/cancellation,

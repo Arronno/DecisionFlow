@@ -1,4 +1,4 @@
-"""Atomic diagnostic submission, scoped reads, and deliberate quota resume."""
+"""Atomic run submission, scoped reads, and deliberate quota resume."""
 
 import re
 from typing import Any
@@ -57,6 +57,8 @@ async def submit(
     thread_id: UUID | None = None,
     allow_live: bool = False,
     smoke: bool = False,
+    *,
+    workflow: str = "diagnostic",
 ) -> Run:
     if (
         not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", key)
@@ -64,7 +66,9 @@ async def submit(
         or len(question) > 4000
         or "\x00" in question
     ):
-        raise RunConflict("Invalid diagnostic submission")
+        raise RunConflict("Invalid run submission")
+    if workflow not in ("diagnostic", "research"):
+        raise RunConflict("Unknown workflow")
     settings = database.settings
     if settings.llm_mode == "gemini" and not allow_live:
         raise RunConflict("Gemini runs require explicit allow_live=true")
@@ -85,13 +89,17 @@ async def submit(
                 requested = str(thread_id) if thread_id else None
                 if (
                     existing.question != question
+                    or existing.effective_config.get("workflow", "diagnostic") != workflow
                     or existing.effective_config.get("requested_thread") != requested
                     or existing.effective_config["allow_live"] != allow_live
                 ):
                     raise RunConflict("Idempotency key describes another request")
                 return existing
             if thread_id is None:
-                thread = Thread(project_id=project_id, title="Diagnostic")
+                thread = Thread(
+                    project_id=project_id,
+                    title="Research" if workflow == "research" else "Diagnostic",
+                )
                 session.add(thread)
                 await session.flush()
                 thread_id = thread.id
@@ -109,6 +117,27 @@ async def submit(
                 requested_thread = str(thread_id)
             config = snapshot(settings, allow_live, smoke)
             config["requested_thread"] = requested_thread
+            config["workflow"] = workflow
+            if workflow == "research":
+                from decisionflow.workflow.contracts import WorkflowLimits
+
+                config["limits"] = WorkflowLimits(
+                    max_role_calls=settings.max_llm_calls_per_run,
+                    max_research_rounds=settings.max_research_rounds,
+                    node_timeout_seconds=settings.llm_request_timeout_seconds,
+                    active_deadline_seconds=settings.llm_active_deadline_seconds,
+                ).model_dump(mode="json")
+                config["research_policy"] = {
+                    field: getattr(settings, field)
+                    for field in (
+                        "research_allowed_hosts",
+                        "research_curated_urls",
+                        "research_cache_seconds",
+                        "research_timeout_seconds",
+                        "research_max_bytes",
+                        "research_max_characters",
+                    )
+                }
             run = Run(
                 id=uuid4(),
                 project_id=project_id,

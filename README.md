@@ -37,9 +37,9 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 2, Stage 3 — safe HTTPS research tools, bounded discovery,
-project-scoped source snapshots, evidence persistence, and caching. The executable
-LangGraph demo uses mock fixtures; API/worker graph integration is the next stage.
+**Status:** Phase 2, Stage 4 — durable research worker execution, PostgreSQL
+checkpoints, budgeted role adapters, and scoped submission/status/report APIs.
+Mock research runs persist synthetic evidence without making network/model calls.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -64,8 +64,8 @@ The data and assessments are synthetic, and provider usage remains zero/unknown.
 
 The graph runs planner → parallel external/knowledge branches → evidence join →
 analysis → verification → bounded repair or synthesis → report validation.
-`awaiting_review` means the fixture report is ready; human review interrupts,
-and API/worker integration arrive in later stages. Persisted research tools are
+`awaiting_review` means the report is ready; human review interrupts arrive in
+Phase 4. Persisted research tools are
 available for graph injection; the demo deliberately keeps using fixture tools.
 
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
@@ -77,13 +77,42 @@ The graph can receive `PersistedResearchTools.from_settings(database, scope, set
 for a server-selected project/thread/run. It supports allowlisted HTTPS URLs,
 operator-curated documentation URLs, and Wikipedia discovery followed by article
 fetching. Apply the new schema with `uv run alembic upgrade head` before using it.
-This stage adds no research API route or live model calls.
+The research API and worker use this boundary; live calls still require explicit
+operator opt-in. No real-key Gemini test has been performed.
 
 Configure exact hosts and curated URLs in `.env` using JSON arrays; the default
 allowlist contains only `en.wikipedia.org`. Sources outside it return policy errors.
 HTML and UTF-8 text are supported; compressed responses and PDFs are rejected.
 See [research tool details](docs/research-tools.md) for policy, cache semantics,
 limitations, and a suggested code reading order.
+
+## Durable research API
+
+After database initialization, start the API and worker with the same runtime
+configuration. Mock mode needs no Gemini key and persists a clearly synthetic brief.
+
+```bash
+uv run --locked python -m decisionflow.worker
+```
+
+Submit with your project UUID and a fresh idempotency key:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/research/runs \
+  -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  -H 'Idempotency-Key: research-example-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"project_id":"<project UUID>","question":"Compare the synthetic options"}'
+```
+
+Use the returned run UUID to read `/api/v1/research/runs/{run_id}?project_id={project_id}`
+and `/api/v1/research/runs/{run_id}/report?project_id={project_id}` with the same
+Authorization header. A pending report returns 409; unknown or wrong-project runs
+return 404. Ready runs stop at `awaiting_review`, without approval or external writes.
+The existing `/api/v1/runs` endpoints remain diagnostic-compatible.
+
+See [durable execution](docs/research-workflow.md#durable-worker-and-api) for recovery,
+quota resume, budget accounting, and the distinction between mock and live research.
 
 ## Development setup
 
@@ -164,8 +193,8 @@ leave no administrator URL override on the API/worker command. Alembic owns the
 application schema and vector extension; LangGraph owns the `checkpoints` schema's
 tables. Startup checks readiness but never runs migrations.
 
-The API and worker each allow at most three ORM connections by default. A future
-active checkpoint saver uses one dedicated connection, for a default combined
+The API and worker each allow at most three ORM connections by default. An
+active research checkpoint saver uses one dedicated connection, for a default combined
 budget of seven, below PostgreSQL's configured 30. Connection, query, readiness,
 and pool-wait timeouts are bounded.
 
