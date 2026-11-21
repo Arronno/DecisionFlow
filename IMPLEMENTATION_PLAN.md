@@ -854,3 +854,46 @@ non-root/network-disabled Docker API/worker smoke checks passed. No real-key mod
 or external research requests were made. The temporary test database was separate
 from application data.
 Stop for user review and commit before Stage 5 end-to-end evaluations/documentation.
+
+Phase 2 Stage 5 completed (2026-11-21): added a deterministic, explicitly synthetic
+acceptance runner for complete, partial, contradictory, insufficient-evidence and
+bounded targeted-repair outcomes. Independent labels check coverage, decision,
+assessment, evidence counts, role/tool/round limits, synthetic scope and partial
+limitations; report contracts and exact source-excerpt occurrence are validated.
+The evaluator exits nonzero on failure and runs without settings, credentials,
+a database or networking. CI now runs the command as an explicit acceptance step.
+
+Added five reproducible JSON sample briefs with fixed synthetic timestamps/IDs,
+plus tests comparing checked-in examples against freshly generated output. Offline
+role counts are four normally and six for targeted repair; the standalone fixtures
+reserve no physical provider attempts and keep unavailable token counts unknown.
+These labels measure orchestration/provenance acceptance, not model semantic quality.
+
+Added end-to-end PostgreSQL acceptance cases using real authenticated project/run
+submission, worker dispatch and leases, safe source fetching/HTML extraction with
+fake DNS/HTTP, source/evidence persistence and hashes, checkpoints, durable model
+reservations, ordered events and scoped report reads. Only role outputs and external
+network responses are simulated. Every outcome passes through the report API;
+wrong-project access is denied, repeated reads are stable, completed checkpoints
+have no pending work, and source excerpts/locators match stored versions. Tests
+use an explicit 100000-token conservative input cap for the six-call fixture;
+production defaults and budget enforcement are unchanged.
+
+Two negative end-to-end cases verify that fabricated excerpts and recommendations
+on contradicted critical premises are withheld from the report API. They finish
+failed, retain attempt accounting and publish no report. The unsupported decision
+uses at most one synthesis schema repair. Existing quota/crash/stale-claim, SSRF,
+provenance and untrusted-prompt tests remain part of the full suite.
+
+Validated 234 tests: 171 offline tests and 63 real PostgreSQL integration tests.
+Ruff, formatting, strict mypy, dependency compatibility, distribution builds and
+the runtime image build passed. The evaluation command was also checked in a
+non-root, network-disabled, read-only container. Test credentials were synthetic;
+no live external research or Gemini requests were made. Updated README status,
+acceptance commands/results, sample links and limitations while preserving badges.
+
+Phase 2 is complete against the synthetic acceptance criteria. A real-key Gemini
+smoke and real semantic-quality evaluation remain unperformed. Knowledge ingestion,
+embeddings/retrieval and memory remain Phase 3; MCP, actual human-review interrupts
+and approved writes remain Phase 4; broader operational hardening remains Phase 5.
+Stop for user review and commit before planning/implementing Phase 3.

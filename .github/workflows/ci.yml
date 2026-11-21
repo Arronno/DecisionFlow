@@ -38,5 +38,6 @@ jobs:
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy
       - run: uv run --locked pytest --integration-db-url 'postgresql://decisionflow:synthetic-ci-password@127.0.0.1:5432/decisionflow_test'
+      - run: uv run --locked python -m decisionflow.workflow.evaluation
       - run: uv build
       - run: docker build --target runtime -t decisionflow:ci .

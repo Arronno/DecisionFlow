@@ -37,9 +37,10 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 2, Stage 4 — durable research worker execution, PostgreSQL
-checkpoints, budgeted role adapters, and scoped submission/status/report APIs.
+**Status:** Phase 2 complete — durable research orchestration, safe source
+collection, scoped report APIs, and end-to-end synthetic acceptance evaluations.
 Mock research runs persist synthetic evidence without making network/model calls.
+Next: Phase 3, knowledge ingestion and memory.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -70,6 +71,26 @@ available for graph injection; the demo deliberately keeps using fixture tools.
 
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
 recovery, and how this differs from the existing durable model diagnostic.
+
+## Phase 2 acceptance evaluation
+
+Run the labeled synthetic matrix without a database, API key, or network:
+
+```bash
+uv run --locked python -m decisionflow.workflow.evaluation
+```
+
+It checks complete, partial, contradictory, insufficient-evidence, and targeted-repair
+outcomes. Ordinary cases use four mock role calls; targeted repair uses six. Sample
+[complete](docs/examples/reports/complete.json) and
+[abstaining](docs/examples/reports/contradictory.json) briefs are checked in and
+reproducible. These are workflow acceptance fixtures, not measured Gemini accuracy.
+
+The opted-in database suite additionally covers API submission → worker → safe
+fetching with fake HTTP → source/evidence storage → checkpoints → report reads,
+plus rejection of fabricated excerpts and unsupported recommendations.
+See [evaluation details](docs/research-workflow.md#phase-2-acceptance-evaluation)
+for commands, expected outcomes, and remaining limitations.
 
 ## Research tools
 

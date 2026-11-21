@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "question": "Compare the synthetic options",
+  "scope": "Offline synthetic fixture; no research was performed.",
+  "as_of": "2026-11-21T00:00:00Z",
+  "executive_summary": "Synthetic decision brief for workflow validation.",
+  "analysis": {
+    "criteria": [
+      "Required feature"
+    ],
+    "alternatives": [
+      {
+        "id": "d259d7b4-cd02-5026-927e-25f2219b78e1",
+        "name": "Option A",
+        "pros": [],
+        "cons": [],
+        "tradeoffs": [],
+        "feasibility": "Synthetic feasible option"
+      },
+      {
+        "id": "e7bf856f-fc78-5a6c-8101-9b06b0729ccc",
+        "name": "Option B",
+        "pros": [],
+        "cons": [],
+        "tradeoffs": [],
+        "feasibility": "Not evaluated in this fixture"
+      }
+    ],
+    "claims": [
+      {
+        "id": "57a18f09-6bcb-5496-89d7-12fa1426aaf5",
+        "text": "Option A satisfies the required feature.",
+        "kind": "fact",
+        "critical": true,
+        "evidence_ids": []
+      }
+    ],
+    "proposed_alternative_id": "d259d7b4-cd02-5026-927e-25f2219b78e1"
+  },
+  "verification": {
+    "assessments": [
+      {
+        "claim_id": "57a18f09-6bcb-5496-89d7-12fa1426aaf5",
+        "status": "unsupported",
+        "rationale": "Synthetic semantic assessment; not an independent fact check.",
+        "supporting_evidence_ids": []
+      }
+    ],
+    "coverage_gaps": [],
+    "follow_up_requests": []
+  },
+  "evidence": [],
+  "references": [],
+  "coverage": "insufficient_evidence",
+  "decision": {
+    "kind": "abstain",
+    "reason": "The critical synthetic premise is unresolved."
+  },
+  "risks": [],
+  "limitations": [
+    "Synthetic data only; no live research or model inference."
+  ],
+  "implementation_steps": [],
+  "proposed_tickets": [],
+  "usage": {
+    "physical_attempts": 0,
+    "reserved_input_tokens": 0,
+    "reserved_output_tokens": 0,
+    "actual_input_tokens": null,
+    "actual_output_tokens": null
+  }
+}

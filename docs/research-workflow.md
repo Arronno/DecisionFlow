@@ -1,4 +1,4 @@
-# Research workflow — Phase 2, Stages 2–4
+# Research workflow — Phase 2
 
 The graph supports injected synthetic or Gemini roles and persisted source tools.
 The standalone demo remains entirely synthetic and offline. Stage 4 connects the
@@ -139,6 +139,93 @@ original allowlist and current resource limits can tighten the frozen fetch limi
 resuming cannot silently broaden network permission. No live Gemini or external
 research requests are made by the test suite.
 
+## Phase 2 acceptance evaluation
+
+The labeled `phase2-synthetic-v1` suite is a deterministic acceptance check, with
+five cases and ten explicit outcome/count checks per case, plus full report
+contract validation and exact excerpt occurrence against source snapshots.
+It does not measure a model's semantic judgment, live-provider reliability, or
+internet coverage. Role assessments and source contents are deliberately synthetic.
+
+| Case | Expected coverage | Decision | Assessment | Sources | Role calls | Tool requests | Research rounds |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Complete | complete | recommend | supported | 1 | 4 | 2 | 0 |
+| Partial | partial | recommend with limitation | supported | 1 | 4 | 2 | 0 |
+| Contradictory | insufficient_evidence | abstain | contradicted | 2 | 4 | 2 | 0 |
+| Insufficient | insufficient_evidence | abstain | unsupported | 0 | 4 | 2 | 0 |
+| Targeted repair | complete | recommend | supported after follow-up | 1 | 6 | 3 | 1 |
+
+Run the offline acceptance command (also run in CI):
+
+```bash
+uv run --locked python -m decisionflow.workflow.evaluation
+```
+
+Failure exits nonzero. Output lists the observed coverage, decision, evidence count,
+and role/tool/repair counts. The independent labels reject wrong-but-valid reports
+and excess repair calls. Each case uses an isolated in-memory checkpointer, fixed
+scope IDs and a fixed synthetic date. Offline report usage is zero physical provider
+attempts with unknown actual tokens; role-call counts measure fixture invocations.
+
+Recreate the checked-in sample artifacts:
+
+```bash
+uv run --locked python -m decisionflow.workflow.evaluation --output-dir docs/examples/reports
+```
+
+Samples: [complete](examples/reports/complete.json),
+[partial](examples/reports/partial.json),
+[contradictory](examples/reports/contradictory.json),
+[insufficient](examples/reports/insufficient.json), and
+[repair](examples/reports/repair.json). Tests compare these JSON artifacts against
+fresh results, so output drift requires an intentional sample update and review.
+The synthetic date and fixture URLs are not claims of current external research.
+
+The full acceptance tests use actual authenticated ASGI routes and the normal
+worker dispatch/lease handler with a disposable PostgreSQL database. Only role
+responses, DNS and external HTTP are replaced. The source-fetch policy, streaming
+HTML extraction, project-scoped persistence, hashes, checkpoints, job completion,
+durable reservations and report reads execute through their real implementations.
+Scenario fixtures stay in tests; there is no public API switch to change outcomes
+or disable budgets. The partial case simulates a failed knowledge placeholder;
+the contradictory case collects two opposing source texts. The repair case has no
+initial evidence and obtains one source after a bounded follow-up.
+
+```bash
+uv run --locked pytest tests/workflow/test_research_evaluation.py
+uv run --locked pytest tests/integration/test_research_acceptance.py \
+  --integration-db-url 'postgresql://decisionflow:synthetic-research-password@127.0.0.1:55432/decisionflow_test'
+```
+
+The second command requires an already running, disposable loopback database whose
+name ends in `_test`. Integration fixtures migrate it and clear its data; never
+point tests at application data. Use the existing PostgreSQL test setup and a
+synthetic password matching the container. Normal `pytest` skips database tests
+unless that explicit option is supplied.
+
+Database cases declare a 100,000-token conservative input-reservation cap to cover
+full-schema estimates for six calls. This is test configuration, not a change to
+the 40,000-token production default or a measurement of provider tokenization.
+Every persisted attempt is checked against the declared cap. Final report usage
+must match ledger sums, with four physical mock attempts normally or six for repair;
+missing actual provider token counts remain unknown. Tests also verify stable
+report reads, ordered run events, wrong-project denial, source hashes/locators,
+terminal job leases, and completed checkpoints.
+
+Two negative end-to-end cases attempt to publish fabricated excerpts and recommend
+an alternative on a contradicted critical premise. Both finish failed and expose
+no report through the API. The fabricated excerpt is rejected by stored-snapshot
+validation; the unsupported recommendation consumes at most one synthesis schema
+repair. These checks supplement the existing SSRF, prompt-boundary, provenance,
+budget, quota, stale-claim and crash-recovery tests.
+
+Phase 2 is complete against these synthetic acceptance criteria. Knowledge
+retrieval is still a placeholder; ingestion/embeddings/memory belong to Phase 3.
+MCP routing, actual human-review interrupts and approved ticket/memory writes
+remain Phase 4. Broader operational hardening remains Phase 5. A real-key Gemini
+smoke and real semantic-quality evaluation have not been performed; all current
+model adapter tests use in-memory HTTP responses.
+
 ## Code reading order
 
 1. `domain/research.py`: artifact schemas and report consistency rules.
@@ -150,6 +237,8 @@ research requests are made by the test suite.
 7. `workflow/roles.py`: role-specific Gemini prompts and single-attempt calls.
 8. `api/research.py`: scoped submission, status, report and resume routes.
 9. `workflow/demo.py`: standalone offline runner.
+10. `workflow/evaluation.py`: independent outcome labels, acceptance runner and sample exports.
+11. `tests/integration/test_research_acceptance.py`: API-to-report matrix and negative cases.
 
 Run `uv run --locked pytest tests/workflow -v` for graph behavior, including
 parallel scheduling, bounded repair, invalid outputs, timeout/cancellation,
