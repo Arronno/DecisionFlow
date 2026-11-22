@@ -1,5 +1,6 @@
 """Validated configuration; importing this module performs no external operations."""
 
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
@@ -91,6 +92,10 @@ class Settings(BaseSettings):
         except ResearchFailure:
             raise ValueError("Curated URL is outside the research allowlist") from None
         return self
+
+    upload_directory: Path = Path("uploads")
+    document_max_bytes: int = Field(default=10485760, ge=1, le=10485760)
+    document_upload_timeout_seconds: float = Field(default=60, gt=0, le=300)
 
     external_actions_enabled: Literal[False] = False
 

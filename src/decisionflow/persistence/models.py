@@ -90,6 +90,7 @@ class Job(Identity, Base):
     __tablename__ = "jobs"
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
     run_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    document_id: Mapped[UUID | None] = mapped_column(nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(30))
     dedup_key: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
@@ -104,6 +105,13 @@ class Job(Identity, Base):
     last_error: Mapped[str | None] = mapped_column(String(100))
     __table_args__ = (
         ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        ForeignKeyConstraint(
+            ["document_id", "project_id"], ["documents.id", "documents.project_id"]
+        ),
+        CheckConstraint(
+            "document_id IS NULL OR (kind = 'ingestion' AND run_id IS NULL)",
+            name="job_document_kind",
+        ),
         UniqueConstraint("project_id", "dedup_key", name="job_dedup"),
         CheckConstraint("kind IN ('diagnostic','run','ingestion')", name="job_kind"),
         CheckConstraint("status IN ('queued','running','succeeded','failed')", name="job_status"),
@@ -213,4 +221,23 @@ class Evidence(Identity, Base):
         UniqueConstraint("run_id", "source_id", name="evidence_replay"),
         CheckConstraint("length(excerpt) BETWEEN 1 AND 1200", name="evidence_size"),
         CheckConstraint("relevance BETWEEN 0 AND 1", name="evidence_relevance"),
+    )
+
+
+class Document(Identity, Base):
+    __tablename__ = "documents"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    media_type: Mapped[str] = mapped_column(String(100))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    error_category: Mapped[str | None] = mapped_column(String(50))
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("id", "project_id", name="document_scope"),
+        UniqueConstraint("project_id", "idempotency_key", name="document_idempotency"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="document_size"),
+        CheckConstraint("status IN ('queued','staged','failed')", name="document_status"),
     )

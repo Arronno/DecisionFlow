@@ -897,3 +897,47 @@ smoke and real semantic-quality evaluation remain unperformed. Knowledge ingesti
 embeddings/retrieval and memory remain Phase 3; MCP, actual human-review interrupts
 and approved writes remain Phase 4; broader operational hardening remains Phase 5.
 Stop for user review and commit before planning/implementing Phase 3.
+
+## Phase 3 delivery stages
+
+Continue in separately reviewable increments; defer unused schema until its service exists:
+1. Durable document upload/staging metadata, ingestion jobs and scoped status endpoints.
+2. Bounded Markdown/TXT/PDF extraction, normalized snapshots/locators and versioning.
+3. Tokenizer-aware chunks, pinned cached local embeddings and pgvector persistence.
+4. Project-filtered knowledge retrieval and evidence/citation integration into research.
+5. Approved-memory foundations, context budgeting and versioned conversation summaries.
+6. Multi-turn/retrieval recovery, labeled evaluation fixtures and phase documentation.
+
+Phase 3 Stage 1 implemented (2026-11-22): added migration 0004 for scoped document
+metadata and document-linked ingestion jobs. Composite foreign keys prevent
+cross-project references, and job constraints prevent mixing document and run work.
+Chunk/vector/memory/source-document schema is deferred to the stages that implement
+it rather than introducing unexercised placeholder tables.
+
+Added authenticated raw-body upload and scoped document/job status endpoints.
+Streaming enforces a configurable 10 MiB maximum and total upload timeout, including
+requests without Content-Length. Filename/extension/type checks reject path-like
+names and unsupported types; files use generated UUID paths with private file modes.
+Text must be valid UTF-8 without NUL/binary signatures. PDF staging checks the header
+only; structural validity, page counts, encryption and extraction limits are Stage 2.
+Files are flushed/fsynced and renamed before metadata/job commit; ambiguous commit
+failures preserve possibly referenced files, with orphan retention documented.
+Matching idempotency replays reuse metadata/jobs; changed requests return conflict.
+
+The worker validates staged-file size/hash/signature under document-specific lease
+fencing and marks documents staged or failed. Recovery reuses completed validation;
+stale claims cannot finalize documents, and exhausted jobs mark queued documents
+failed. Symlinks/nonregular files are rejected. No extraction, embedding model,
+knowledge retrieval, model inference or remote network requests are performed.
+Status explicitly reports searchable=false. Added shared upload storage configuration,
+a non-root writable runtime directory, Compose volume reservation and usage docs.
+
+Stage 1 validation: 263 tests passed (190 offline, 73 PostgreSQL integration),
+including migration drift/downgrade/re-upgrade, upload/worker/status flow,
+concurrent idempotency, scope constraints, changed/missing/symlinked files,
+stale claims, exhausted retries, interrupted/timed-out streams and size limits
+without Content-Length. The final private-file creation refinement passed all ten
+document integration tests. Ruff, formatting, strict mypy, distribution builds,
+runtime image build and a non-root/network-disabled staging/API smoke passed.
+No live model, embedding download or external research calls were made.
+Phase 3 Stage 1 is complete; stop for user review and commit before Stage 2 extraction.

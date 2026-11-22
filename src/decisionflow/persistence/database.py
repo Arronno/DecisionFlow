@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 
 from decisionflow.config import Settings
 
-SCHEMA_REVISION = "0003_research_sources"
+SCHEMA_REVISION = "0004_document_staging"
 
 
 class Database:

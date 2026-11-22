@@ -24,3 +24,4 @@ services:
 
 volumes:
   postgres-data:
+  document-uploads:

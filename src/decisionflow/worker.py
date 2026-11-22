@@ -8,6 +8,7 @@ from contextlib import suppress
 from uuid import uuid4
 
 from decisionflow.config import Settings
+from decisionflow.knowledge.worker import execute as execute_ingestion
 from decisionflow.llm.diagnostic import execute as execute_diagnostic
 from decisionflow.llm.gate import LostClaim, owned
 from decisionflow.logging import configure_logging
@@ -76,11 +77,17 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                     "attempt": claim.attempt,
                 }
                 logger.info("job_claimed", extra=metadata)
-                if claim.kind not in ("diagnostic", "run"):
+                if claim.kind not in ("diagnostic", "run", "ingestion"):
                     await queue.finish(claim, "unsupported_job", delay_seconds=60)
                     logger.warning("job_handler_unavailable", extra=metadata)
                 else:
-                    if claim.kind == "run":
+                    if claim.kind == "ingestion":
+
+                        async def ingestion_handler(claim: Claim) -> None:
+                            await execute_ingestion(database, claim)
+
+                        task = asyncio.create_task(process_claim(queue, claim, ingestion_handler))
+                    elif claim.kind == "run":
 
                         async def model_handler(claim: Claim) -> None:
                             async with database.sessions.begin() as session:

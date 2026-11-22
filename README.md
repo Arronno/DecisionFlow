@@ -37,10 +37,10 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 2 complete — durable research orchestration, safe source
-collection, scoped report APIs, and end-to-end synthetic acceptance evaluations.
-Mock research runs persist synthetic evidence without making network/model calls.
-Next: Phase 3, knowledge ingestion and memory.
+**Status:** Phase 3, Stage 1 — bounded document uploads, durable staging, and
+project-scoped ingestion status. Phase 2 research orchestration and synthetic
+acceptance evaluations remain complete. Document extraction, embeddings, and
+retrieval are the next stages; staged uploads are not yet searchable.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -71,6 +71,46 @@ available for graph injection; the demo deliberately keeps using fixture tools.
 
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
 recovery, and how this differs from the existing durable model diagnostic.
+
+## Document staging
+
+Apply `uv run --locked alembic upgrade head` with the migration administrator,
+then refresh runtime grants with the existing `init-runtime-role` command.
+Run the API and worker with the same persistent `UPLOAD_DIRECTORY` (default
+`uploads` relative to their working directory; prefer an absolute path in deployment).
+
+Upload raw file bytes with an explicit filename and matching content type:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/v1/projects/${PROJECT_ID}/documents?filename=notes.md" \
+  -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  -H 'Idempotency-Key: notes-upload-1' \
+  -H 'Content-Type: text/markdown' \
+  --data-binary @notes.md
+```
+
+The API returns 202 and a document UUID. Read its status at
+`/api/v1/projects/{project_id}/documents/{document_id}`. The worker verifies the
+stored file and transitions `queued` → `staged` or `failed`. Responses explicitly
+report `searchable: false`; this stage does not extract text or generate embeddings.
+Supported staging inputs are UTF-8 `.txt`/`.md` and signature-checked `.pdf`, up to
+10 MiB. PDF structural validity/page/encryption checks arrive with extraction.
+
+This endpoint streams the raw body, not multipart form data. Original filenames
+are metadata only; stored files use generated UUID names. Files are retained for
+the next ingestion stage, outside Git and the Docker build context. Keep backups
+of both PostgreSQL metadata and the upload directory together. In Docker, mount
+the same volume at `/app/uploads` in both API and worker containers; Compose
+reserves `decisionflow_document-uploads` for this purpose. The runtime image
+initializes `/app/uploads` for its non-root user. Do not expose this directory via
+a static file server. Upload limits and timeouts are configured in `.env.example`.
+
+A matching idempotency key/content/filename/type returns the existing document;
+a changed request returns 409. Wrong-project status reads return 404. Raw files
+are not served by these endpoints. An interrupted stream removes its partial file.
+A process/database failure after the final rename can leave an unreferenced upload;
+retain it until explicit maintenance verifies no document refers to its UUID.
+The application never deletes potentially committed files after an uncertain commit.
 
 ## Phase 2 acceptance evaluation
 

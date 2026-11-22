@@ -1,0 +1,95 @@
+"""Bounded raw-body document uploads and project-scoped staging status."""
+
+from datetime import datetime
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+
+from decisionflow.api.projects import database_for
+from decisionflow.api.runs import Key
+from decisionflow.knowledge.staging import DocumentError, submit
+from decisionflow.persistence.models import Document, Job
+from decisionflow.services.runs import ScopedNotFound
+
+router = APIRouter(prefix="/api/v1/projects/{project_id}/documents", tags=["documents"])
+
+
+class DocumentOutput(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    project_id: UUID
+    filename: str
+    media_type: str
+    content_hash: str
+    size_bytes: int
+    status: str
+    error_category: str | None
+    created_at: datetime
+    validated_at: datetime | None
+
+
+@router.post(
+    "",
+    status_code=202,
+    response_model=DocumentOutput,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                kind: {"schema": {"type": "string", "format": "binary"}}
+                for kind in ("text/plain", "text/markdown", "application/pdf")
+            },
+        }
+    },
+)
+async def upload(project_id: UUID, filename: str, request: Request, key: Key) -> DocumentOutput:
+    media = request.headers.get("content-type", "").lower()
+    if ";" in media and media.split(";", 1)[1].replace(" ", "") not in (
+        "charset=utf-8",
+        'charset="utf-8"',
+    ):
+        raise HTTPException(415, "Only UTF-8 text is supported")
+    media = media.split(";", 1)[0].strip()
+    database = database_for(request)
+    length = request.headers.get("content-length")
+    if length is not None:
+        try:
+            size = int(length)
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length") from None
+        if size < 0:
+            raise HTTPException(400, "Invalid Content-Length")
+        if size > database.settings.document_max_bytes:
+            raise HTTPException(413, "document_too_large")
+    try:
+        document = await submit(database, project_id, filename, media, key, request.stream())
+    except ScopedNotFound:
+        raise HTTPException(404, "Project not found") from None
+    except DocumentError as exc:
+        raise HTTPException(exc.status, exc.category) from None
+    return DocumentOutput.model_validate(document)
+
+
+@router.get("/{document_id}")
+async def status(project_id: UUID, document_id: UUID, request: Request) -> dict[str, object]:
+    async with database_for(request).sessions() as session:
+        document = await session.scalar(
+            select(Document).where(Document.id == document_id, Document.project_id == project_id)
+        )
+        if document is None:
+            raise HTTPException(404, "Document not found")
+        job = await session.scalar(
+            select(Job)
+            .where(Job.document_id == document_id, Job.project_id == project_id)
+            .order_by(Job.created_at.desc())
+            .limit(1)
+        )
+        return {
+            **DocumentOutput.model_validate(document).model_dump(mode="json"),
+            "searchable": False,
+            "job": {"status": job.status, "attempts": job.attempts, "last_error": job.last_error}
+            if job
+            else None,
+        }
