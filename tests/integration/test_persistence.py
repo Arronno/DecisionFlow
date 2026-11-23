@@ -115,7 +115,7 @@ async def test_checkpoint_readback_and_readiness(database: Database) -> None:
     finally:
         async with database.engine.begin() as connection:
             await connection.execute(
-                text("UPDATE alembic_version SET version_num='0004_document_staging'")
+                text("UPDATE alembic_version SET version_num='0005_document_extraction'")
             )
     latest = len(AsyncPostgresSaver.MIGRATIONS) - 1
     async with database.engine.begin() as connection:

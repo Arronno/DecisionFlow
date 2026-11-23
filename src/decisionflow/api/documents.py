@@ -9,8 +9,9 @@ from sqlalchemy import select
 
 from decisionflow.api.projects import database_for
 from decisionflow.api.runs import Key
-from decisionflow.knowledge.staging import DocumentError, submit
-from decisionflow.persistence.models import Document, Job
+from decisionflow.knowledge.extraction_contracts import ExtractedText
+from decisionflow.knowledge.staging import DocumentError, request_extraction, submit
+from decisionflow.persistence.models import Document, DocumentSnapshot, Job
 from decisionflow.services.runs import ScopedNotFound
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/documents", tags=["documents"])
@@ -27,6 +28,8 @@ class DocumentOutput(BaseModel):
     status: str
     error_category: str | None
     created_at: datetime
+    version: int
+    previous_document_id: UUID | None
     validated_at: datetime | None
 
 
@@ -44,7 +47,13 @@ class DocumentOutput(BaseModel):
         }
     },
 )
-async def upload(project_id: UUID, filename: str, request: Request, key: Key) -> DocumentOutput:
+async def upload(
+    project_id: UUID,
+    filename: str,
+    request: Request,
+    key: Key,
+    previous_document_id: UUID | None = None,
+) -> DocumentOutput:
     media = request.headers.get("content-type", "").lower()
     if ";" in media and media.split(";", 1)[1].replace(" ", "") not in (
         "charset=utf-8",
@@ -64,7 +73,9 @@ async def upload(project_id: UUID, filename: str, request: Request, key: Key) ->
         if size > database.settings.document_max_bytes:
             raise HTTPException(413, "document_too_large")
     try:
-        document = await submit(database, project_id, filename, media, key, request.stream())
+        document = await submit(
+            database, project_id, filename, media, key, request.stream(), previous_document_id
+        )
     except ScopedNotFound:
         raise HTTPException(404, "Project not found") from None
     except DocumentError as exc:
@@ -93,3 +104,39 @@ async def status(project_id: UUID, document_id: UUID, request: Request) -> dict[
             if job
             else None,
         }
+
+
+@router.post("/{document_id}/extract", status_code=202, response_model=DocumentOutput)
+async def extract_document(project_id: UUID, document_id: UUID, request: Request) -> DocumentOutput:
+    try:
+        document = await request_extraction(database_for(request), project_id, document_id)
+    except ScopedNotFound:
+        raise HTTPException(404, "Document not found") from None
+    except DocumentError as exc:
+        raise HTTPException(exc.status, exc.category) from None
+    return DocumentOutput.model_validate(document)
+
+
+@router.get("/{document_id}/text", response_model=ExtractedText)
+async def extracted_text(project_id: UUID, document_id: UUID, request: Request) -> ExtractedText:
+    async with database_for(request).sessions() as session:
+        document = await session.scalar(
+            select(Document).where(Document.id == document_id, Document.project_id == project_id)
+        )
+        if document is None:
+            raise HTTPException(404, "Document not found")
+        snapshot = await session.scalar(
+            select(DocumentSnapshot).where(
+                DocumentSnapshot.document_id == document_id,
+                DocumentSnapshot.project_id == project_id,
+            )
+        )
+        if snapshot is None:
+            raise HTTPException(409, "Document text is not ready")
+        return ExtractedText(
+            extractor_version=snapshot.extractor_version,
+            text=snapshot.text,
+            text_hash=snapshot.text_hash,
+            segments=snapshot.segments,
+            page_count=snapshot.page_count,
+        )

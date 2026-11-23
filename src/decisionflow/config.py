@@ -97,6 +97,12 @@ class Settings(BaseSettings):
     document_max_bytes: int = Field(default=10485760, ge=1, le=10485760)
     document_upload_timeout_seconds: float = Field(default=60, gt=0, le=300)
 
+    document_max_pages: int = Field(default=200, ge=1, le=200)
+    document_max_text_characters: int = Field(default=1000000, ge=1, le=1000000)
+    document_extraction_timeout_seconds: float = Field(default=20, gt=0, le=60)
+    document_extraction_cpu_seconds: int = Field(default=10, ge=1, le=30)
+    document_extraction_memory_mb: int = Field(default=512, ge=128, le=1024)
+
     external_actions_enabled: Literal[False] = False
 
     @model_validator(mode="after")

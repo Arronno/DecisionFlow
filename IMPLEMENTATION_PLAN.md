@@ -941,3 +941,52 @@ document integration tests. Ruff, formatting, strict mypy, distribution builds,
 runtime image build and a non-root/network-disabled staging/API smoke passed.
 No live model, embedding download or external research calls were made.
 Phase 3 Stage 1 is complete; stop for user review and commit before Stage 2 extraction.
+
+Phase 3 Stage 2 implemented (2026-11-23): added isolated Markdown/TXT/PDF
+extraction and immutable normalized-text snapshots. Migration 0005 adds
+project-scoped snapshots, text hashes, extractor version metadata, page/heading
+segments and explicit document revision chains. Revisions receive new UUIDs and
+incremented versions; scoped predecessor references and one-successor uniqueness
+prevent cross-project versions and branching over an already superseded version.
+Idempotency includes the requested predecessor; historical snapshots remain readable
+and update-protected. Source/report retrieval integration remains Stage 4.
+
+New upload jobs now transition to extracted or failed. Existing Stage 1 staged
+files can be queued through the idempotent document /extract endpoint. The scoped
+/text endpoint returns validated normalized text and exact end-exclusive Unicode
+character spans, with 1-based PDF page numbers or Markdown ATX heading labels.
+Unknown/wrong-project documents return 404 and unavailable text returns 409.
+Extracted documents remain searchable=false: chunks/embeddings/retrieval are
+future stages. No partial snapshot is stored after an extraction failure.
+
+Added the locked official pypdf dependency. Parsing runs in a fresh Linux child
+with configured CPU, address-space, wall-time, page-count and character limits,
+plus bounded IPC output, section counts, file descriptors and disabled core dumps.
+The child receives no ambient credentials, blocks socket/process creation through
+a Python audit guard, and opens only a regular no-follow staged input. It hashes
+the exact bytes parsed against stored metadata, rejecting changes after upload.
+Cancellation/timeout kills and reaps the child, including cancellation during
+subprocess-handle delivery. This is a resource boundary, not an OS security sandbox.
+
+UTF-8 text is normalized to Unicode NFC/LF with trimmed trailing whitespace;
+Markdown sections and PDF pages are joined by blank lines. Markup remains untrusted
+literal data. Encrypted/malformed/empty PDFs, any page without extractable text,
+oversized outputs and exceeded limits fail with controlled categories. No OCR,
+rendering, JavaScript, external links or model inference is used. Complex PDF
+reading order/tables remain best-effort. Snapshot commits are lease-fenced and
+idempotent across recovery; an obsolete worker cannot publish after lease loss.
+Updated upload/extraction/versioning/limit documentation and configuration examples.
+
+Stage 2 validation: 298 tests passed (213 offline and 85 PostgreSQL integration).
+Coverage includes real PDF/text/Markdown extraction, encrypted/malformed/empty/
+textless/page-limited inputs, normalized heading/page offsets, section and text
+limits, bounded parser output, abnormal child exit, timeout/cancellation/startup
+cleanup, secret-free child environment, hash verification, migration drift and
+rollback/re-upgrade, version/idempotency/scope constraints, immutable snapshots,
+legacy staged-file queueing, scoped text API access and snapshot recovery/fencing.
+Ruff, formatting, strict mypy, dependency compatibility, distribution/image builds
+and a real PDF extraction smoke in a non-root/read-only/network-disabled runtime
+passed. Synthetic fixtures and a separate disposable database were used; no live
+model, embedding download or external research calls were made.
+Phase 3 Stage 2 is complete. Stop for user review and commit before Stage 3
+chunking, cached local embeddings and pgvector persistence.

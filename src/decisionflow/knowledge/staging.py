@@ -11,17 +11,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from decisionflow.knowledge.errors import DocumentError as DocumentError
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import Document, Job, Project
 from decisionflow.services.runs import ScopedNotFound
 
 TYPES = {".txt": "text/plain", ".md": "text/markdown", ".pdf": "application/pdf"}
-
-
-class DocumentError(ValueError):
-    def __init__(self, category: str, status: int = 422) -> None:
-        super().__init__(category)
-        self.category, self.status = category, status
 
 
 def validate_name(filename: str, media_type: str) -> None:
@@ -89,6 +84,7 @@ async def submit(
     media_type: str,
     key: str,
     body: AsyncIterable[bytes],
+    previous_document_id: UUID | None = None,
 ) -> Document:
     validate_name(filename, media_type)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", key):
@@ -133,13 +129,40 @@ async def submit(
                     )
                 )
                 if existing is not None:
-                    if (existing.filename, existing.media_type, existing.content_hash) != (
+                    if (
+                        existing.filename,
+                        existing.media_type,
+                        existing.content_hash,
+                        existing.previous_document_id,
+                    ) != (
                         filename,
                         media_type,
                         digest,
+                        previous_document_id,
                     ):
                         raise DocumentError("idempotency_conflict", 409)
                     return existing
+                version = 1
+                if previous_document_id is not None:
+                    previous = await session.scalar(
+                        select(Document).where(
+                            Document.id == previous_document_id, Document.project_id == project_id
+                        )
+                    )
+                    if previous is None:
+                        raise ScopedNotFound
+                    if (previous.filename, previous.media_type) != (filename, media_type):
+                        raise DocumentError("version_identity_mismatch", 409)
+                    if (
+                        await session.scalar(
+                            select(Document.id).where(
+                                Document.previous_document_id == previous_document_id
+                            )
+                        )
+                        is not None
+                    ):
+                        raise DocumentError("version_already_superseded", 409)
+                    version = previous.version + 1
                 os.replace(temporary, final)
                 # Persist directory metadata before the database refers to the file.
                 descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
@@ -155,6 +178,8 @@ async def submit(
                     content_hash=digest,
                     size_bytes=actual_size,
                     idempotency_key=key,
+                    previous_document_id=previous_document_id,
+                    version=version,
                 )
                 session.add(document)
                 await session.flush()
@@ -171,3 +196,41 @@ async def submit(
         raise DocumentError("upload_timeout", 408) from None
     finally:
         temporary.unlink(missing_ok=True)
+
+
+async def request_extraction(database: Database, project_id: UUID, document_id: UUID) -> Document:
+    """Queue one extraction for a Stage 1 staged document; replay is idempotent."""
+    async with database.sessions.begin() as session:
+        if (
+            await session.scalar(select(Project).where(Project.id == project_id).with_for_update())
+            is None
+        ):
+            raise ScopedNotFound
+        # Match worker lock order: jobs before document.
+        await session.execute(
+            select(Job)
+            .where(Job.document_id == document_id, Job.project_id == project_id)
+            .order_by(Job.id)
+            .with_for_update()
+        )
+        document = await session.scalar(
+            select(Document)
+            .where(Document.id == document_id, Document.project_id == project_id)
+            .with_for_update()
+        )
+        if document is None:
+            raise ScopedNotFound
+        if document.status in ("queued", "extracted"):
+            return document
+        if document.status != "staged":
+            raise DocumentError("document_cannot_extract", 409)
+        document.status = "queued"
+        session.add(
+            Job(
+                project_id=project_id,
+                document_id=document_id,
+                kind="ingestion",
+                dedup_key=f"extract:{document_id}",
+            )
+        )
+        return document

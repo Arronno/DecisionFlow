@@ -72,7 +72,7 @@ async def test_upload_to_staged_status_api_scope_and_idempotency(database):
         ).status_code == 404
         await serve(settings, asyncio.Event(), once=True)
         status = (await client.get(path + "/" + metadata["id"], headers=headers)).json()
-        assert status["status"] == "staged" and status["validated_at"] is not None
+        assert status["status"] == "extracted" and status["validated_at"] is not None
         assert status["searchable"] is False and status["job"]["status"] == "succeeded"
     async with database.sessions() as session:
         assert await session.scalar(select(func.count()).select_from(Document)) == 1
@@ -136,7 +136,7 @@ async def test_reclaimed_worker_fences_old_claim_and_replays_staged_document(dat
         await execute(database, old)
     assert await process_claim(queue, new, lambda c: execute(database, c))
     async with database.sessions() as session:
-        assert (await session.get(Document, doc.id)).status == "staged"
+        assert (await session.get(Document, doc.id)).status == "extracted"
 
 
 async def test_concurrent_upload_replay_and_cross_project_fk(database):

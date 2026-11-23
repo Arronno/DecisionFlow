@@ -15,6 +15,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.8,<4",
     "pydantic>=2.14.3,<3",
     "pydantic-settings>=2.16.2,<3",
+    "pypdf>=6,<8",
     "sqlalchemy[asyncio]>=2.1.8,<3",
     "uvicorn>=0.41,<1",
 ]

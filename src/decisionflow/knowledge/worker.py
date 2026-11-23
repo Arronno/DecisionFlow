@@ -1,16 +1,15 @@
-"""Lease-fenced staged-file verification; semantic ingestion arrives next stage."""
+"""Lease-fenced extraction and immutable snapshot commits for uploaded documents."""
 
-import asyncio
-import errno
 from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from decisionflow.knowledge.staging import DocumentError, staged_path, validate_file
+from decisionflow.knowledge.extraction import extract
+from decisionflow.knowledge.staging import DocumentError, staged_path
 from decisionflow.llm.gate import LostClaim
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import Document, Job
+from decisionflow.persistence.models import Document, DocumentSnapshot, Job
 from decisionflow.persistence.queue import Claim
 
 
@@ -52,32 +51,37 @@ async def owned_document(session: AsyncSession, claim: Claim) -> tuple[Document,
 async def execute(database: Database, claim: Claim) -> None:
     async with database.sessions.begin() as session:
         document, _ = await owned_document(session, claim)
-        if document.status != "queued":
+        if document.status not in ("queued", "staged"):
             return
-        identity, filename, media = document.id, document.filename, document.media_type
+        identity, media = document.id, document.media_type
         expected = document.size_bytes, document.content_hash
     category = None
+    result = None
     try:
-        actual = await asyncio.to_thread(
-            validate_file,
+        result = await extract(
+            database.settings,
             staged_path(database.settings.upload_directory.resolve(), identity),
-            filename,
             media,
-            database.settings.document_max_bytes,
+            expected[0],
+            expected[1],
         )
-        if actual != expected:
-            category = "staged_content_changed"
-    except FileNotFoundError:
-        category = "staged_file_missing"
     except DocumentError as exc:
         category = exc.category
-    except OSError as exc:
-        if exc.errno not in (errno.ELOOP, errno.EISDIR):
-            raise
-        category = "invalid_staged_file"
     async with database.sessions.begin() as session:
         document, now = await owned_document(session, claim)
-        if document.status == "queued":
-            document.status = "failed" if category else "staged"
+        if document.status in ("queued", "staged"):
+            if result is not None:
+                session.add(
+                    DocumentSnapshot(
+                        document_id=identity,
+                        project_id=document.project_id,
+                        extractor_version=result.extractor_version,
+                        text=result.text,
+                        text_hash=result.text_hash,
+                        segments=[s.model_dump() for s in result.segments],
+                        page_count=result.page_count,
+                    )
+                )
+            document.status = "failed" if category else "extracted"
             document.error_category = category
             document.validated_at = now if category is None else None

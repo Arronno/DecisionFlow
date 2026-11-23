@@ -235,9 +235,43 @@ class Document(Identity, Base):
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
     error_category: Mapped[str | None] = mapped_column(String(50))
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    previous_document_id: Mapped[UUID | None]
+
     __table_args__ = (
         UniqueConstraint("id", "project_id", name="document_scope"),
         UniqueConstraint("project_id", "idempotency_key", name="document_idempotency"),
         CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="document_size"),
-        CheckConstraint("status IN ('queued','staged','failed')", name="document_status"),
+        CheckConstraint(
+            "status IN ('queued','staged','extracted','failed')", name="document_status"
+        ),
+        ForeignKeyConstraint(
+            ["previous_document_id", "project_id"], ["documents.id", "documents.project_id"]
+        ),
+        UniqueConstraint("previous_document_id", name="document_next_version"),
+        CheckConstraint(
+            "(version = 1 AND previous_document_id IS NULL) OR "
+            "(version > 1 AND previous_document_id IS NOT NULL)",
+            name="document_version",
+        ),
+    )
+
+
+class DocumentSnapshot(Identity, Base):
+    __tablename__ = "document_snapshots"
+    document_id: Mapped[UUID] = mapped_column(unique=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    extractor_version: Mapped[str] = mapped_column(String(40))
+    text: Mapped[str] = mapped_column(Text)
+    text_hash: Mapped[str] = mapped_column(String(64))
+    segments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["document_id", "project_id"], ["documents.id", "documents.project_id"]
+        ),
+        CheckConstraint("length(text) BETWEEN 1 AND 1000000", name="snapshot_text_size"),
+        CheckConstraint(
+            "page_count IS NULL OR page_count BETWEEN 1 AND 200", name="snapshot_pages"
+        ),
     )

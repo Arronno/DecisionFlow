@@ -37,10 +37,10 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3, Stage 1 — bounded document uploads, durable staging, and
-project-scoped ingestion status. Phase 2 research orchestration and synthetic
-acceptance evaluations remain complete. Document extraction, embeddings, and
-retrieval are the next stages; staged uploads are not yet searchable.
+**Status:** Phase 3, Stage 2 — bounded document extraction, immutable normalized
+text snapshots, page/heading locators, and explicit document revisions. Phase 2
+research orchestration remains complete. Chunking, embeddings, and retrieval are
+next; extracted documents are not yet searchable.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -72,7 +72,7 @@ available for graph injection; the demo deliberately keeps using fixture tools.
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
 recovery, and how this differs from the existing durable model diagnostic.
 
-## Document staging
+## Document uploads and extraction
 
 Apply `uv run --locked alembic upgrade head` with the migration administrator,
 then refresh runtime grants with the existing `init-runtime-role` command.
@@ -90,15 +90,55 @@ curl -X POST "http://127.0.0.1:8000/api/v1/projects/${PROJECT_ID}/documents?file
 ```
 
 The API returns 202 and a document UUID. Read its status at
-`/api/v1/projects/{project_id}/documents/{document_id}`. The worker verifies the
-stored file and transitions `queued` → `staged` or `failed`. Responses explicitly
-report `searchable: false`; this stage does not extract text or generate embeddings.
-Supported staging inputs are UTF-8 `.txt`/`.md` and signature-checked `.pdf`, up to
-10 MiB. PDF structural validity/page/encryption checks arrive with extraction.
+`/api/v1/projects/{project_id}/documents/{document_id}`. The worker checks the
+stored bytes and runs extraction in a resource-limited subprocess. Documents
+transition `queued` → `extracted` or `failed`, with a safe error category.
+Responses still report `searchable: false`; embeddings and retrieval are not implemented.
+Supported inputs are UTF-8 `.txt`/`.md` and `.pdf`, up to 10 MiB. PDF validation
+happens asynchronously: encrypted, malformed, oversized, or textless PDFs fail clearly.
+
+Read the immutable normalized text and citation spans at
+`GET /api/v1/projects/{project_id}/documents/{document_id}/text` with the same
+Authorization header. Pending/failed text returns 409; unknown/wrong-project IDs
+return 404. PDF pages are numbered from one; character offsets are zero-based,
+end-exclusive offsets into the returned normalized text. Markdown ATX headings
+are retained as section labels; markup remains untrusted text, never rendered.
+
+New uploads extract automatically. To process a file left `staged` by Stage 1,
+POST `/api/v1/projects/{project_id}/documents/{document_id}/extract`. This operation
+is idempotent and does not reparse an already extracted document. Failed documents
+return 409; upload a new revision after correcting input or extraction limits. Apply the latest
+migration and refresh runtime grants before starting the updated API/worker.
+
+To upload a new revision, add `previous_document_id={document_id}` to the upload
+query and supply a fresh idempotency key. The prior version must belong to the
+same project and have the same filename/type. A revision gets a new UUID and an
+incremented version; only one successor per version is allowed. Old snapshots
+remain readable and cannot be overwritten. Reusing an idempotency key with a
+different revision parent returns 409. Uploading without a parent starts a new
+independent document at version 1, even when its filename matches another upload.
+
+Extraction defaults: 200 PDF pages, 1,000,000 text characters, 1,000 text segments,
+20 seconds wall time, 10 seconds CPU, and 512 MiB child address space. Page, text,
+time and memory limits are configurable within the bounds in `.env.example`.
+The Linux parser child receives no ambient credentials, disables network/process
+creation through a Python audit guard, and is killed/reaped on cancellation or timeout.
+These are parser resource boundaries, not an OS security sandbox. It performs no
+OCR, JavaScript execution, image rendering, link following, or model inference.
+Any PDF page without extractable text is rejected, including an otherwise legitimate
+blank page. Complex PDF reading order/tables may extract imperfectly; inspect text
+before relying on it. See the [pypdf extraction guide](https://pypdf.readthedocs.io/en/stable/user/extract-text.html).
+
+Text is normalized to Unicode NFC and LF newlines, trailing whitespace is removed,
+and page/section text is joined with blank lines. Locators apply to this snapshot,
+not the raw uploaded bytes or PDF coordinates. Extraction records its algorithm/
+pypdf version and SHA-256 of normalized text. Snapshots are stored in PostgreSQL,
+separately from the raw upload hash. A failed new revision never modifies an older
+snapshot. PDF/resource failures store no partial extracted snapshot.
 
 This endpoint streams the raw body, not multipart form data. Original filenames
-are metadata only; stored files use generated UUID names. Files are retained for
-the next ingestion stage, outside Git and the Docker build context. Keep backups
+are metadata only; stored files use generated UUID names. Raw files are retained for
+explicit maintenance/recovery, outside Git and the Docker build context. Keep backups
 of both PostgreSQL metadata and the upload directory together. In Docker, mount
 the same volume at `/app/uploads` in both API and worker containers; Compose
 reserves `decisionflow_document-uploads` for this purpose. The runtime image
