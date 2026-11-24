@@ -8,6 +8,8 @@ from contextlib import suppress
 from uuid import uuid4
 
 from decisionflow.config import Settings
+from decisionflow.knowledge.embedding_model import LocalEmbedder
+from decisionflow.knowledge.indexing import execute as execute_indexing
 from decisionflow.knowledge.worker import execute as execute_ingestion
 from decisionflow.llm.diagnostic import execute as execute_diagnostic
 from decisionflow.llm.gate import LostClaim, owned
@@ -67,6 +69,7 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
         if not await database.ready():
             raise RuntimeError("Database is not ready; run migrations and init-checkpoints")
         queue = Queue(database)
+        embedder = LocalEmbedder(settings.embedding_cache_directory, settings.embedding_threads)
         owner = f"worker-{uuid4().hex}"
         while not stop.is_set():
             claim = await queue.claim(owner)
@@ -77,11 +80,17 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                     "attempt": claim.attempt,
                 }
                 logger.info("job_claimed", extra=metadata)
-                if claim.kind not in ("diagnostic", "run", "ingestion"):
+                if claim.kind not in ("diagnostic", "run", "ingestion", "indexing"):
                     await queue.finish(claim, "unsupported_job", delay_seconds=60)
                     logger.warning("job_handler_unavailable", extra=metadata)
                 else:
-                    if claim.kind == "ingestion":
+                    if claim.kind == "indexing":
+
+                        async def indexing_handler(claim: Claim) -> None:
+                            await execute_indexing(database, claim, embedder)
+
+                        task = asyncio.create_task(process_claim(queue, claim, indexing_handler))
+                    elif claim.kind == "ingestion":
 
                         async def ingestion_handler(claim: Claim) -> None:
                             await execute_ingestion(database, claim)

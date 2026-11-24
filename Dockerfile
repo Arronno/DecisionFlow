@@ -22,6 +22,6 @@ COPY alembic.ini ./
 COPY migrations/ ./migrations/
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
-RUN mkdir -p /app/uploads && chown app:app /app/uploads
+RUN mkdir -p /app/uploads /app/.model-cache && chown app:app /app/uploads /app/.model-cache
 USER app
 CMD ["uvicorn", "decisionflow.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

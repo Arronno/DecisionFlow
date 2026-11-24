@@ -990,3 +990,63 @@ passed. Synthetic fixtures and a separate disposable database were used; no live
 model, embedding download or external research calls were made.
 Phase 3 Stage 2 is complete. Stop for user review and commit before Stage 3
 chunking, cached local embeddings and pgvector persistence.
+
+Phase 3 Stage 3 implemented (2026-11-24): added model-token-aware document chunks,
+local CPU embeddings and project-scoped pgvector index persistence. The chunker
+uses the verified MiniLM WordPiece tokenizer, default 200 content-token windows and
+30-token overlap inside page/heading boundaries. Re-tokenizing each exact substring
+prevents slicing from causing hidden truncation. Chunks retain immutable snapshot
+character offsets and page/heading locators; excess counts/fragment sizes fail clearly.
+
+Pinned FastEmbed's supported sentence-transformers/all-MiniLM-L6-v2 ONNX export
+from Qdrant/all-MiniLM-L6-v2-onnx at revision
+d13954661f83248295ba75c1ed411eef3b7b936e, with committed SHA-256 checksums for all
+six model/tokenizer files. The explicit prepare-embeddings CLI downloads/verifies
+the public artifacts into ignored persistent storage without credentials or user
+text. Runtime only reads local verified files, with no fallback downloads. One CPU
+model loads lazily per worker with one default/two maximum ONNX threads, bounded
+batches, disabled tokenizer parallelism/ONNX telemetry, and no model API calls.
+All vectors are finite, nonzero, 384-dimensional and explicitly L2-normalized.
+
+Migration 0006 adds versioned document indexes, immutable exact chunks and an
+immutable project/text-hash/model-fingerprint vector cache. Scoped composite foreign
+keys prevent cross-project, wrong-document and mixed-model references; database
+checks enforce vector norms/dimensions. Fingerprints include artifact checksums,
+revision, FastEmbed/ONNX/tokenizer versions and normalization identity. Changed
+model/chunk profiles create new indexes rather than rewriting prior data. The
+worker rejects a queued profile from a different model runtime installation.
+Cache insertion order is deterministic to reduce concurrent lock conflicts.
+
+Added authenticated index submission/status and paginated chunk reads. Requests
+are idempotent for each snapshot/model/chunk profile; failed indexes permit at
+most two explicit retries with original limits. Separate indexing jobs have leases,
+crash retries and exhaustion handling. All chunks/new cache vectors commit atomically
+after ownership checks; failed or obsolete attempts publish no partial index.
+Identical text reuses vectors within a project, including across document versions;
+projects never share vector-cache entries. Extraction remains intact on index failure.
+Current native inference may finish its bounded batch after task cancellation;
+model calls are serialized and stale work cannot commit. No OS worker-memory
+sandbox is claimed. Search/research retrieval remains Stage 4, and API responses
+still distinguish index ready from searchable=false.
+
+Added model-cache volume/directory setup, explicit dependency locks and README/env
+instructions. Weights are absent from Git and image builds. Normal CI uses synthetic
+vectors and skips real-model tests unless an existing --embedding-cache is supplied.
+Opt-in tests verify the actual tokenizer/provider, deterministic unit vectors and
+real model vectors persisted through pgvector, without any network/model downloads.
+
+Stage 3 validation: 321 tests passed with the explicit local model/database options
+(226 non-database tests and 95 PostgreSQL tests, including both opt-in real-model
+checks). Coverage includes token overlap/offsets/Unicode boundaries, missing/corrupt
+cache policy, pinned public setup downloads, finite/dimension/norm rejection,
+transactional vectors/chunks and cosine SQL, within-project cache reuse, scope and
+mixed-model foreign keys, failure rollback, timeout, stale claims during inference,
+post-commit recovery and bounded retries. The real ONNX model produced deterministic
+384-dimensional unit vectors on CPU and round-tripped through pgvector. Ordinary
+CI remains network-free and skips real-model tests unless a cache is supplied.
+Ruff, formatting, strict mypy, dependency compatibility, distribution/image builds,
+and non-root/read-only/network-disabled inference from the verified cache passed.
+Only the explicit setup downloaded public model artifacts; no document text was
+sent externally and no Gemini/model API requests were made. The model cache remains
+local and ignored; the disposable PostgreSQL database is separate from app data.
+Phase 3 Stage 3 is complete. Stop for user review and commit before Stage 4 retrieval.

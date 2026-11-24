@@ -54,6 +54,11 @@ def no_network(request: pytest.FixtureRequest) -> Iterator[None]:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
+        "--embedding-cache",
+        default=None,
+        help="Explicit verified local model cache; never downloads",
+    )
+    parser.addoption(
         "--integration-db-url",
         dest="integration_db_url",
         default=None,
@@ -62,6 +67,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    cache = config.getoption("embedding_cache")
+    if cache:
+        config.option.embedding_cache = str(Path(cache).resolve())
     value = config.getoption("integration_db_url")
     if value:
         try:
@@ -81,6 +89,12 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if not config.getoption("embedding_cache"):
+        for item in items:
+            if item.get_closest_marker("embeddings"):
+                item.add_marker(
+                    pytest.mark.skip(reason="Supply --embedding-cache for real local model tests")
+                )
     if not config.getoption("integration_db_url"):
         for item in items:
             if item.get_closest_marker("integration"):

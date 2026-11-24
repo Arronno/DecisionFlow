@@ -37,16 +37,16 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3, Stage 2 — bounded document extraction, immutable normalized
-text snapshots, page/heading locators, and explicit document revisions. Phase 2
-research orchestration remains complete. Chunking, embeddings, and retrieval are
-next; extracted documents are not yet searchable.
+**Status:** Phase 3, Stage 3 — tokenizer-aware chunks, verified local MiniLM
+embeddings, and project-scoped pgvector indexes. Extraction and research
+orchestration remain complete. Search/research retrieval is the next stage;
+index readiness is reported separately from document extraction.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 The badges cover the full planned stack. The LangGraph workflow currently uses
-mock fixtures; MCP tools, document ingestion, and embedding/retrieval arrive in
-later phases. GitHub Codespaces is optional. Exact installed versions are in
+mock fixtures; document extraction and local indexes are available through the
+API. MCP, research retrieval, and approved memory arrive in later stages. GitHub Codespaces is optional. Exact installed versions are in
 [uv.lock](uv.lock).
 
 ## Mock research workflow
@@ -93,7 +93,8 @@ The API returns 202 and a document UUID. Read its status at
 `/api/v1/projects/{project_id}/documents/{document_id}`. The worker checks the
 stored bytes and runs extraction in a resource-limited subprocess. Documents
 transition `queued` → `extracted` or `failed`, with a safe error category.
-Responses still report `searchable: false`; embeddings and retrieval are not implemented.
+Responses still report `searchable: false`; indexing is a separate explicit
+operation below, and research retrieval is not implemented.
 Supported inputs are UTF-8 `.txt`/`.md` and `.pdf`, up to 10 MiB. PDF validation
 happens asynchronously: encrypted, malformed, oversized, or textless PDFs fail clearly.
 
@@ -151,6 +152,94 @@ are not served by these endpoints. An interrupted stream removes its partial fil
 A process/database failure after the final rename can leave an unreferenced upload;
 retain it until explicit maintenance verifies no document refers to its UUID.
 The application never deletes potentially committed files after an uncertain commit.
+
+## Local embedding indexes
+
+Apply the latest migration and refresh runtime grants. Download the public model
+once into the persistent cache; this explicit setup command needs network access
+but no model API key or database connection:
+
+```bash
+uv run --locked python -m decisionflow.cli prepare-embeddings
+```
+
+The command downloads about 91 MB of pinned ONNX/tokenizer artifacts from
+[`Qdrant/all-MiniLM-L6-v2-onnx`](https://huggingface.co/Qdrant/all-MiniLM-L6-v2-onnx),
+FastEmbed's supported export of `sentence-transformers/all-MiniLM-L6-v2`.
+The revision is fixed to `d13954661f83248295ba75c1ed411eef3b7b936e`, and every
+required file is verified against a committed SHA-256 checksum. Model weights
+stay outside Git and the runtime image. Worker execution never downloads them.
+A missing/corrupt cache produces a controlled failed index, leaving extraction intact.
+
+The setup command and worker must share `EMBEDDING_CACHE_DIRECTORY` (default
+`.model-cache`, relative to their working directory). In Docker, mount the same
+persistent volume at `/app/.model-cache`; Compose reserves
+`decisionflow_embedding-models`, and the image initializes a directory owned by
+its non-root user. After setup, the cache can be mounted read-only in the worker.
+The API queues work without loading the model. One CPU model is loaded lazily per
+worker, with one ONNX thread by default (maximum two), tokenizer parallelism and
+ONNX telemetry disabled, and batches of eight texts (maximum sixteen).
+
+Queue an index for an extracted document:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/v1/projects/${PROJECT_ID}/documents/${DOCUMENT_ID}/indexes" \
+  -H "Authorization: Bearer ${OPERATOR_API_TOKEN}"
+```
+
+The 202 response includes an index UUID. Poll
+`GET /api/v1/projects/{project_id}/documents/{document_id}/indexes/{index_id}`
+with the same Authorization header. Status is `queued`, `ready`, or `failed`,
+with a safe error category. Responses include model/revision/fingerprint,
+chunking parameters, and paginated chunks (`offset=0&limit=50`, maximum 100).
+Chunk text retains exact normalized-snapshot offsets and page/heading labels.
+Embeddings themselves are not exposed by this endpoint.
+
+Index requests are idempotent for a snapshot/model/chunking profile. A failed index
+can be retried by the same POST at most twice after fixing its cause. Retries
+preserve the original work limits; use a new document revision to change those limits. Queue-level
+crash retries remain separately bounded. A successful index is never rebuilt in
+place; changed model fingerprints or chunking profiles create a new index.
+Fingerprints include artifact checksums, model revision, runtime/tokenizer versions
+and the normalization algorithm. A worker rejects a queued profile whose model
+fingerprint no longer matches its installation. This prevents mixing vector spaces.
+
+Chunks use the verified WordPiece tokenizer, defaulting to 200 content tokens with
+30-token overlap within each page/section. Content windows are re-tokenized after
+slicing and cannot exceed 220 tokens plus model special tokens, below the 256-token
+model limit. Small boundary chunks may be shorter; no overlap crosses a page/section.
+The worker refuses excess chunks (default 2,000; maximum 5,000), oversized fragments,
+invalid/zero/nonfinite vectors and timeouts. Normalized 384-dimensional vectors are
+stored once per project/text-hash/model fingerprint in pgvector, with immutable
+chunk references. Identical text can reuse vectors within its project, across
+versions; projects never share vector-cache entries. Chunks and new cache entries
+commit atomically after lease checks, so failed batches publish no partial index.
+
+Indexing runs locally with no Gemini calls. Its wall-time deadline defaults to
+120 seconds. Native inference is not run in the PDF sandbox: cancellation stops
+further batches/DB writes, while an already executing thread may finish its bounded
+batch. Calls on the shared model are serialized. These defaults bound work and
+memory growth but are not an OS hard memory limit for the worker.
+
+`ready` means vectors are stored; `searchable` remains false until Stage 4 adds
+project-filtered retrieval and research citations. The model is primarily English;
+Unicode offset checks do not establish multilingual retrieval quality. No retrieval
+accuracy claim is made by these storage tests.
+
+Normal CI uses synthetic vectors and never downloads weights. To exercise an already
+prepared real model, opt in explicitly (use an absolute cache path):
+
+```bash
+uv run --locked pytest tests/unit/test_local_embeddings.py \
+  --embedding-cache /absolute/path/to/.model-cache
+uv run --locked pytest tests --embedding-cache /absolute/path/to/.model-cache \
+  --integration-db-url 'postgresql://decisionflow:synthetic-index-password@127.0.0.1:55432/decisionflow_test'
+```
+
+The database command requires an existing disposable loopback `_test` database;
+its fixtures clear test data. Tests use CPU-only inference and local files.
+See [FastEmbed's model API](https://github.com/qdrant/fastembed/blob/main/fastembed/text/text_embedding.py)
+and [pgvector's SQLAlchemy integration](https://github.com/pgvector/pgvector-python#sqlalchemy).
 
 ## Phase 2 acceptance evaluation
 

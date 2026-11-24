@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -91,6 +92,7 @@ class Job(Identity, Base):
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
     run_id: Mapped[UUID | None] = mapped_column(nullable=True)
     document_id: Mapped[UUID | None] = mapped_column(nullable=True, index=True)
+    index_id: Mapped[UUID | None] = mapped_column(nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(30))
     dedup_key: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
@@ -109,11 +111,20 @@ class Job(Identity, Base):
             ["document_id", "project_id"], ["documents.id", "documents.project_id"]
         ),
         CheckConstraint(
-            "document_id IS NULL OR (kind = 'ingestion' AND run_id IS NULL)",
+            "document_id IS NULL OR (kind IN ('ingestion','indexing') AND run_id IS NULL)",
             name="job_document_kind",
         ),
+        ForeignKeyConstraint(
+            ["index_id", "project_id", "document_id"],
+            ["document_indexes.id", "document_indexes.project_id", "document_indexes.document_id"],
+        ),
+        CheckConstraint(
+            "(kind = 'indexing' AND index_id IS NOT NULL AND document_id IS NOT NULL) OR "
+            "(kind <> 'indexing' AND index_id IS NULL)",
+            name="job_index_kind",
+        ),
         UniqueConstraint("project_id", "dedup_key", name="job_dedup"),
-        CheckConstraint("kind IN ('diagnostic','run','ingestion')", name="job_kind"),
+        CheckConstraint("kind IN ('diagnostic','run','ingestion','indexing')", name="job_kind"),
         CheckConstraint("status IN ('queued','running','succeeded','failed')", name="job_status"),
         CheckConstraint("attempts >= 0 AND max_attempts BETWEEN 1 AND 10", name="job_attempts"),
         CheckConstraint(
@@ -267,6 +278,7 @@ class DocumentSnapshot(Identity, Base):
     segments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     page_count: Mapped[int | None] = mapped_column(Integer)
     __table_args__ = (
+        UniqueConstraint("id", "document_id", "project_id", name="snapshot_scope"),
         ForeignKeyConstraint(
             ["document_id", "project_id"], ["documents.id", "documents.project_id"]
         ),
@@ -274,4 +286,108 @@ class DocumentSnapshot(Identity, Base):
         CheckConstraint(
             "page_count IS NULL OR page_count BETWEEN 1 AND 200", name="snapshot_pages"
         ),
+    )
+
+
+class DocumentIndex(Identity, Base):
+    __tablename__ = "document_indexes"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    document_id: Mapped[UUID]
+    snapshot_id: Mapped[UUID]
+    model_fingerprint: Mapped[str] = mapped_column(String(64))
+    model_name: Mapped[str] = mapped_column(String(100))
+    model_revision: Mapped[str] = mapped_column(String(40))
+    dimensions: Mapped[int] = mapped_column(Integer, default=384, server_default="384")
+    chunk_tokens: Mapped[int] = mapped_column(Integer)
+    chunk_overlap: Mapped[int] = mapped_column(Integer)
+    chunk_algorithm: Mapped[str] = mapped_column(
+        String(40), default="wp-offset-v1", server_default="wp-offset-v1"
+    )
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
+    error_category: Mapped[str | None] = mapped_column(String(50))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["snapshot_id", "document_id", "project_id"],
+            [
+                "document_snapshots.id",
+                "document_snapshots.document_id",
+                "document_snapshots.project_id",
+            ],
+        ),
+        UniqueConstraint("id", "project_id", "document_id", name="index_document_scope"),
+        UniqueConstraint("id", "project_id", "model_fingerprint", name="index_model_scope"),
+        UniqueConstraint(
+            "project_id",
+            "snapshot_id",
+            "model_fingerprint",
+            "chunk_tokens",
+            "chunk_overlap",
+            "chunk_algorithm",
+            name="index_replay",
+        ),
+        CheckConstraint("status IN ('queued','ready','failed')", name="index_status"),
+        CheckConstraint("retry_count BETWEEN 0 AND 2", name="index_retries"),
+        CheckConstraint(
+            "dimensions = 384 AND chunk_tokens BETWEEN 180 AND 220 "
+            "AND chunk_overlap BETWEEN 0 AND 100",
+            name="index_config",
+        ),
+    )
+
+
+class EmbeddingCache(Identity, Base):
+    __tablename__ = "embedding_cache"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    model_fingerprint: Mapped[str] = mapped_column(String(64))
+    text_hash: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(384))
+    __table_args__ = (
+        UniqueConstraint("project_id", "model_fingerprint", "text_hash", name="embedding_replay"),
+        UniqueConstraint("id", "project_id", "model_fingerprint", name="embedding_scope"),
+        CheckConstraint(
+            "vector_norm(embedding) BETWEEN 0.999 AND 1.001", name="embedding_normalized"
+        ),
+    )
+
+
+class DocumentChunk(Identity, Base):
+    __tablename__ = "document_chunks"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    index_id: Mapped[UUID] = mapped_column(index=True)
+    model_fingerprint: Mapped[str] = mapped_column(String(64))
+    embedding_id: Mapped[UUID]
+    position: Mapped[int] = mapped_column(Integer)
+    start_offset: Mapped[int] = mapped_column(Integer)
+    end_offset: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    token_count: Mapped[int] = mapped_column(Integer)
+    page: Mapped[int | None] = mapped_column(Integer)
+    heading: Mapped[str | None] = mapped_column(String(200))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["index_id", "project_id", "model_fingerprint"],
+            [
+                "document_indexes.id",
+                "document_indexes.project_id",
+                "document_indexes.model_fingerprint",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["embedding_id", "project_id", "model_fingerprint"],
+            [
+                "embedding_cache.id",
+                "embedding_cache.project_id",
+                "embedding_cache.model_fingerprint",
+            ],
+        ),
+        UniqueConstraint("index_id", "position", name="chunk_replay"),
+        CheckConstraint(
+            "position >= 0 AND start_offset >= 0 AND end_offset > start_offset AND "
+            "length(text) BETWEEN 1 AND 12000 AND token_count BETWEEN 1 AND 220",
+            name="chunk_bounds",
+        ),
+        CheckConstraint("page IS NULL OR page BETWEEN 1 AND 200", name="chunk_page"),
     )

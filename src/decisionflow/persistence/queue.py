@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import Document, Job, Run
+from decisionflow.persistence.models import Document, DocumentIndex, Job, Run
 
 
 class DeduplicationConflict(ValueError):
@@ -113,6 +113,16 @@ class Queue:
                             )
                             .values(status="failed", error_category="attempts_exhausted")
                         )
+                    if job.index_id is not None:
+                        await session.execute(
+                            update(DocumentIndex)
+                            .where(
+                                DocumentIndex.id == job.index_id,
+                                DocumentIndex.project_id == job.project_id,
+                                DocumentIndex.status == "queued",
+                            )
+                            .values(status="failed", error_category="attempts_exhausted")
+                        )
                     await session.flush()
                     continue
                 now = await session.scalar(select(func.clock_timestamp()))
@@ -197,6 +207,16 @@ class Queue:
                         Document.id == job.document_id,
                         Document.project_id == job.project_id,
                         Document.status == "queued",
+                    )
+                    .values(status="failed", error_category="attempts_exhausted")
+                )
+            if error is not None and job.status == "failed" and job.index_id is not None:
+                await session.execute(
+                    update(DocumentIndex)
+                    .where(
+                        DocumentIndex.id == job.index_id,
+                        DocumentIndex.project_id == job.project_id,
+                        DocumentIndex.status == "queued",
                     )
                     .values(status="failed", error_category="attempts_exhausted")
                 )

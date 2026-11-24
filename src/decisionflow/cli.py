@@ -19,6 +19,12 @@ from decisionflow.worker import process_claim
 
 async def execute(args: argparse.Namespace) -> None:
     settings = Settings()
+    if args.command == "prepare-embeddings":
+        from decisionflow.knowledge.embedding_model import prepare
+
+        path = await asyncio.to_thread(prepare, settings.embedding_cache_directory)
+        print(f"Verified local embedding cache: {path}")
+        return
     if args.command == "init-checkpoints":
         await initialize_checkpoints(settings)
         print("Checkpoint schema initialized")
@@ -74,6 +80,7 @@ async def execute(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("prepare-embeddings")
     commands.add_parser("init-checkpoints")
     commands.add_parser("init-runtime-role")
     diagnostic = commands.add_parser("enqueue-diagnostic")

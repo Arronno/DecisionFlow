@@ -13,13 +13,15 @@ from decisionflow.persistence.models import Document, DocumentSnapshot, Job
 from decisionflow.persistence.queue import Claim
 
 
-async def owned_document(session: AsyncSession, claim: Claim) -> tuple[Document, datetime]:
+async def owned_document(
+    session: AsyncSession, claim: Claim, *, kind: str = "ingestion"
+) -> tuple[Document, datetime]:
     job = await session.scalar(
         select(Job)
         .where(
             Job.id == claim.id,
             Job.project_id == claim.project_id,
-            Job.kind == "ingestion",
+            Job.kind == kind,
             Job.status == "running",
             Job.lease_token == claim.token,
             Job.lease_owner == claim.owner,

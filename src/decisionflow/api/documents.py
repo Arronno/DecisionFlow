@@ -140,3 +140,82 @@ async def extracted_text(project_id: UUID, document_id: UUID, request: Request) 
             segments=snapshot.segments,
             page_count=snapshot.page_count,
         )
+
+
+@router.post("/{document_id}/indexes", status_code=202)
+async def index_document(
+    project_id: UUID, document_id: UUID, request: Request
+) -> dict[str, object]:
+    from decisionflow.knowledge.indexing import request_index
+
+    try:
+        index = await request_index(database_for(request), project_id, document_id)
+    except ScopedNotFound:
+        raise HTTPException(404, "Document not found") from None
+    except DocumentError as exc:
+        raise HTTPException(exc.status, exc.category) from None
+    return {
+        "id": str(index.id),
+        "status": index.status,
+        "model_fingerprint": index.model_fingerprint,
+        "searchable": False,
+    }
+
+
+@router.get("/{document_id}/indexes/{index_id}")
+async def index_status(
+    project_id: UUID,
+    document_id: UUID,
+    index_id: UUID,
+    request: Request,
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, object]:
+    from decisionflow.persistence.models import DocumentChunk, DocumentIndex
+
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(422, "Invalid chunk page")
+    async with database_for(request).sessions() as session:
+        index = await session.scalar(
+            select(DocumentIndex).where(
+                DocumentIndex.id == index_id,
+                DocumentIndex.document_id == document_id,
+                DocumentIndex.project_id == project_id,
+            )
+        )
+        if index is None:
+            raise HTTPException(404, "Document index not found")
+        rows = (
+            await session.scalars(
+                select(DocumentChunk)
+                .where(DocumentChunk.index_id == index_id, DocumentChunk.project_id == project_id)
+                .order_by(DocumentChunk.position)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+        return {
+            "id": str(index.id),
+            "status": index.status,
+            "error_category": index.error_category,
+            "model": index.model_name,
+            "revision": index.model_revision,
+            "model_fingerprint": index.model_fingerprint,
+            "dimensions": index.dimensions,
+            "chunk_tokens": index.chunk_tokens,
+            "chunk_overlap": index.chunk_overlap,
+            "retry_count": index.retry_count,
+            "searchable": False,
+            "chunks": [
+                {
+                    "position": c.position,
+                    "start": c.start_offset,
+                    "end": c.end_offset,
+                    "text": c.text,
+                    "token_count": c.token_count,
+                    "page": c.page,
+                    "heading": c.heading,
+                }
+                for c in rows
+            ],
+        }

@@ -103,6 +103,14 @@ class Settings(BaseSettings):
     document_extraction_cpu_seconds: int = Field(default=10, ge=1, le=30)
     document_extraction_memory_mb: int = Field(default=512, ge=128, le=1024)
 
+    embedding_cache_directory: Path = Path(".model-cache")
+    embedding_threads: int = Field(default=1, ge=1, le=2)
+    embedding_batch_size: int = Field(default=8, ge=1, le=16)
+    document_chunk_tokens: int = Field(default=200, ge=180, le=220)
+    document_chunk_overlap: int = Field(default=30, ge=0, le=100)
+    document_max_chunks: int = Field(default=2000, ge=1, le=5000)
+    document_index_timeout_seconds: float = Field(default=120, gt=0, le=600)
+
     external_actions_enabled: Literal[False] = False
 
     @model_validator(mode="after")
