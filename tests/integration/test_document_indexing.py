@@ -116,7 +116,7 @@ async def test_index_api_worker_and_scoped_status(database, monkeypatch):
         await worker.serve(settings, asyncio.Event(), once=True)
         result = (await client.get(path + "/" + identity, headers=headers)).json()
         assert result["status"] == "ready" and result["dimensions"] == 384
-        assert result["searchable"] is False and len(result["chunks"]) == 3
+        assert result["searchable"] is True and len(result["chunks"]) == 3
         assert (
             await client.get(
                 f"/api/v1/projects/{uuid4()}/documents/{doc.id}/indexes/{identity}", headers=headers

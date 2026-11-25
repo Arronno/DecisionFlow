@@ -17,6 +17,8 @@ from sqlalchemy import select
 
 from decisionflow.config import Settings
 from decisionflow.domain.research import DecisionBrief, ToolRequest, UsageSummary
+from decisionflow.knowledge.indexing import Embedder
+from decisionflow.knowledge.retrieval import RetrievalService
 from decisionflow.llm.adapters import ProviderFailure, Result
 from decisionflow.llm.gate import Gate, Halt, owned, remaining, stop
 from decisionflow.persistence.checkpoints import checkpoint_saver
@@ -245,6 +247,7 @@ async def execute(
     *,
     roles: ResearchRoles | None = None,
     tools: ResearchTools | None = None,
+    embedder: Embedder | None = None,
 ) -> None:
     async with database.sessions.begin() as session:
         run, now = await owned(session, claim)
@@ -308,11 +311,24 @@ async def execute(
             roles = client
     durable = DurableRoles(database, claim, roles)
     if tools is None:
+        policy = dict(config.get("knowledge_policy", {}))
+        fingerprint = policy.pop("fingerprint", None)
+        knowledge_settings = database.settings.model_copy(update=policy)
+        retrieval = RetrievalService(
+            database,
+            knowledge_settings,
+            embedder,
+            **({"fingerprint": fingerprint} if fingerprint is not None else {}),
+        )
         if config["mode"] == "mock":
-            tools = PersistedResearchTools(database, scope, FixtureFetcher())
+            tools = PersistedResearchTools(
+                database, scope, FixtureFetcher(), retrieval=retrieval, claim=claim
+            )
         else:
             settings = research_settings(database.settings, config["research_policy"])
-            tools = PersistedResearchTools.from_settings(database, scope, settings)
+            tools = PersistedResearchTools.from_settings(
+                database, scope, settings, retrieval=retrieval, claim=claim
+            )
     try:
         async with checkpoint_saver(database.settings) as raw:
             saver = FencedSaver(raw, database, claim)

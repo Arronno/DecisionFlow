@@ -9,9 +9,10 @@ from sqlalchemy import select
 
 from decisionflow.api.projects import database_for
 from decisionflow.api.runs import Key
+from decisionflow.knowledge.embedding_model import FINGERPRINT
 from decisionflow.knowledge.extraction_contracts import ExtractedText
 from decisionflow.knowledge.staging import DocumentError, request_extraction, submit
-from decisionflow.persistence.models import Document, DocumentSnapshot, Job
+from decisionflow.persistence.models import Document, DocumentIndex, DocumentSnapshot, Job
 from decisionflow.services.runs import ScopedNotFound
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/documents", tags=["documents"])
@@ -97,9 +98,26 @@ async def status(project_id: UUID, document_id: UUID, request: Request) -> dict[
             .order_by(Job.created_at.desc())
             .limit(1)
         )
+        compatible = await session.scalar(
+            select(DocumentIndex.id)
+            .where(
+                DocumentIndex.document_id == document_id,
+                DocumentIndex.project_id == project_id,
+                DocumentIndex.status == "ready",
+                DocumentIndex.model_fingerprint == FINGERPRINT,
+            )
+            .limit(1)
+        )
+        successor = await session.scalar(
+            select(Document.id)
+            .where(Document.previous_document_id == document_id, Document.project_id == project_id)
+            .limit(1)
+        )
+        searchable = compatible is not None and document.status == "extracted"
         return {
             **DocumentOutput.model_validate(document).model_dump(mode="json"),
-            "searchable": False,
+            "searchable": searchable,
+            "default_searchable": searchable and successor is None,
             "job": {"status": job.status, "attempts": job.attempts, "last_error": job.last_error}
             if job
             else None,
@@ -194,6 +212,17 @@ async def index_status(
                 .limit(limit)
             )
         ).all()
+        selected = await session.scalar(
+            select(DocumentIndex.id)
+            .where(
+                DocumentIndex.document_id == document_id,
+                DocumentIndex.project_id == project_id,
+                DocumentIndex.status == "ready",
+                DocumentIndex.model_fingerprint == FINGERPRINT,
+            )
+            .order_by(DocumentIndex.completed_at.desc(), DocumentIndex.id.desc())
+            .limit(1)
+        )
         return {
             "id": str(index.id),
             "status": index.status,
@@ -205,7 +234,7 @@ async def index_status(
             "chunk_tokens": index.chunk_tokens,
             "chunk_overlap": index.chunk_overlap,
             "retry_count": index.retry_count,
-            "searchable": False,
+            "searchable": index.status == "ready" and selected == index.id,
             "chunks": [
                 {
                     "position": c.position,

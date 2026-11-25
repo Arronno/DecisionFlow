@@ -1050,3 +1050,44 @@ Only the explicit setup downloaded public model artifacts; no document text was
 sent externally and no Gemini/model API requests were made. The model cache remains
 local and ignored; the disposable PostgreSQL database is separate from app data.
 Phase 3 Stage 3 is complete. Stop for user review and commit before Stage 4 retrieval.
+
+Phase 3 Stage 4 implemented (2026-11-25): added authenticated, project-scoped
+knowledge search and document-backed research citations. Queries use the verified
+local CPU embedder and exact pgvector cosine ranking over ready indexes with the
+matching model fingerprint. The newest document version is the default; a newer
+unindexed revision suppresses the old version, while explicit document filters
+permit historical retrieval. Latest compatible indexes, score thresholds, bounded
+candidate/result counts, adjacent/repeated chunk suppression and a total timeout
+keep retrieval bounded. Empty collections do not require loading model weights.
+Scores express similarity, not verified semantic support or probabilities.
+
+Migration 0007 adds immutable knowledge collection records and document-backed
+source/evidence references with scoped composite foreign keys. Sources reference
+immutable document snapshots instead of duplicating full text. Evidence retains
+exact character ranges, optional PDF page/heading locators, chunk identity and
+bounded excerpts. Multiple chunks can cite one source. A run/request replay returns
+its original collection, including empty results, even after new versions arrive;
+concurrent collection requests reuse source/evidence rows. Worker claims fence
+publication, and stored chunk/snapshot provenance is validated before persistence.
+Downgrade refuses to discard document citations silently.
+
+Research runs freeze retrieval settings/model identity and reuse the worker's
+local embedder. The mock workflow can synthesize reports containing document
+references while clearly labeling its semantic assessments as synthetic. Existing
+URL collection and fixture-only behavior remain covered. Document/index status
+now exposes compatible search readiness, including default-version eligibility.
+README, environment settings and research documentation describe API usage,
+limits, replay behavior and the external excerpt boundary for future live runs.
+
+Stage 4 validation: 335 tests passed with the explicit local model/database options
+(229 non-database and 106 PostgreSQL tests). Coverage includes real local ranking
+on a small labeled corpus, project/version isolation, thresholds/deduplication,
+empty/missing-cache behavior, immutable and concurrent replay, document-backed
+reports, large snapshots, exact PDF locators and downgrade protection. Ruff,
+formatting, strict mypy, dependency compatibility, wheel/sdist and container builds
+passed. A non-root, read-only, network-disabled container exposed the new API schema
+and produced a normalized 384-dimensional CPU query embedding from the existing
+read-only cache. No live Gemini or external research calls were made. This small
+ranking check does not establish broad semantic retrieval quality.
+Phase 3 Stage 4 is complete. Stop for user review and commit before Stage 5
+approved-memory foundations, context budgets and versioned summaries.

@@ -1,7 +1,7 @@
 # Safe research collection
 
 Phase 2, Stage 3 implements the graph's research tool interface. The offline demo
-still uses fixture tools. Stage 4 connects the persisted tool boundary to the
+still uses fixture tools. Phase 2, Stage 4 connects the persisted tool boundary to the
 worker and research API with durable provider accounting. No Gemini key is needed
 for mock execution or tests.
 
@@ -86,10 +86,10 @@ and evidence records. Deletion is reserved for explicit maintenance, not researc
 tools. Content is stored once per source version, outside graph checkpoint state.
 Only sources actually attached to the current run can be read by `snapshots()`.
 
-Local knowledge requests return no matches until document retrieval is implemented
-in Phase 3. Infrastructure/database errors propagate for recovery; expected policy,
+Phase 3, Stage 4 implements local knowledge requests using project-filtered
+pgvector retrieval and exact document-snapshot citations. Infrastructure/database errors propagate for recovery; expected policy,
 timeout, unavailable-source and unsupported-content errors become tool errors.
-Stage 4 wraps research roles with the durable provider budget gate and fences
+Phase 2, Stage 4 wraps research roles with the durable provider budget gate and fences
 checkpoint writes against worker lease tokens. Mock semantic assessments in tests establish workflow behavior only.
 
 ## Reading order
@@ -104,3 +104,53 @@ checkpoint writes against worker lease tokens. Mock semantic assessments in test
 Tests use fake DNS/HTTP and synthetic credentials. Database tests require the
 existing explicit disposable `--integration-db-url` opt-in; none contact Wikipedia
 or Gemini.
+
+
+## Document knowledge and provenance
+
+`knowledge/retrieval.py` performs exact cosine search over compatible ready indexes.
+Project filtering applies to documents, indexes, chunks and vector-cache rows.
+Explicit document filters are scoped before query inference; unknown/foreign IDs
+return 404. Default queries exclude superseded revisions, including when a new
+revision has no ready index. Explicit version-specific IDs permit historical reads.
+The latest completed compatible index per document is selected, with deterministic
+score/ID/position ordering and bounded adjacent/repeated-hit suppression.
+
+`POST /api/v1/projects/{project_id}/knowledge/search` exposes ranked chunks without
+creating research evidence. Retrieval limits and the initial 0.30 cosine threshold
+are operator settings, not model-generated policy or factual-confidence estimates.
+Missing local weights fail clearly; an empty compatible corpus needs no inference.
+The API and worker retain one lazy CPU backend each and do not download models.
+Native calls obey the existing bounded-batch/serialized-model behavior; a current
+native call may finish after async cancellation, without publishing stale evidence.
+
+`PersistedResearchTools` binds retrieved chunks to the authorized run. It checks
+stored chunk/index/document/snapshot provenance and exact snapshot ranges before
+persisting a document-backed source and evidence. Sources store a scoped snapshot
+reference instead of duplicating the full document text; URL sources continue to
+store their own bounded snapshot. Document references contain the immutable version's
+UUID. Page numbers are one-based and character locators refer to normalized text.
+Excerpts longer than 1,200 characters are clipped, with the actual cited end offset.
+
+Knowledge request results and empty results are immutable and replay-stable.
+Run/request UUID uniqueness and transaction locks preserve first publication under
+concurrency, while worker claims fence knowledge commits. A request UUID cannot
+change its query. Multiple queries citing the same run/source/locator reuse its
+first evidence ID and ranking score. No semantic verification is inferred from a
+retrieval score; the existing verification role remains responsible for assessments.
+Successful sibling URL evidence survives known retrieval errors. Unexpected database
+or provenance errors propagate for bounded recovery instead of publishing a report.
+
+Final report validation reads only sources attached to the current run, resolving
+document snapshots through scoped joins. This supports documents larger than the
+100,000-character URL-source cap without copying raw snapshots into graph state.
+Old document versions stay readable for existing reports after revision/index changes.
+Migration 0007 refuses downgrade while document-backed sources exist, since the
+older schema cannot represent those citations; explicit data export/removal is a
+maintenance decision. No automatic deletion or history rewriting is performed.
+
+Reading order: `knowledge/retrieval.py`, `api/knowledge.py`,
+`research/tools.py` (`_knowledge` and `snapshots`), migration
+`0007_knowledge_retrieval.py`, then `tests/integration/test_knowledge_retrieval.py`.
+The integration suite covers SQL scope/revision rules, real CPU ranking, empty-result
+pinning, concurrent evidence reuse, PDF locators, large snapshots and report linkage.

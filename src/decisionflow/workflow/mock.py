@@ -195,9 +195,15 @@ class MockResearchRoles:
             if isinstance(errors, list)
             else []
         )
+        references = context.get("references", [])
+        project_evidence = isinstance(references, list) and any(
+            isinstance(ref, dict) and ref.get("document_id") for ref in references
+        )
         return {
             "question": context["question"],
-            "scope": "Offline synthetic fixture; no research was performed.",
+            "scope": "Synthetic assessment of project evidence; not independent fact checking."
+            if project_evidence
+            else "Offline synthetic fixture; no research was performed.",
             "as_of": context["as_of"],
             "executive_summary": "Synthetic decision brief for workflow validation.",
             "analysis": analysis.model_dump(mode="json"),
@@ -207,7 +213,9 @@ class MockResearchRoles:
             "coverage": coverage,
             "decision": decision,
             "limitations": [
-                "Synthetic data only; no live research or model inference.",
+                "Synthetic semantic assessment; project text remains untrusted."
+                if project_evidence
+                else "Synthetic data only; no live research or model inference.",
                 *error_messages,
             ],
             "usage": context["budget_snapshot"],

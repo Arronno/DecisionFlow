@@ -5,22 +5,37 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import select, text
+from sqlalchemy import and_, func, select, text
+from sqlalchemy.dialects.postgresql import insert
 
 from decisionflow.config import Settings
 from decisionflow.domain.research import (
     DiscoveryRequest,
     EvidenceRef,
     FetchRequest,
+    KnowledgeRequest,
     ResearchError,
     SourceReference,
     ToolRequest,
 )
+from decisionflow.knowledge.errors import DocumentError
+from decisionflow.knowledge.retrieval import RetrievalService
+from decisionflow.llm.gate import owned
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import Evidence, Run, Source
+from decisionflow.persistence.models import (
+    Document,
+    DocumentChunk,
+    DocumentIndex,
+    DocumentSnapshot,
+    Evidence,
+    KnowledgeCollection,
+    Run,
+    Source,
+)
+from decisionflow.persistence.queue import Claim
 from decisionflow.research.fetch import FetchPolicy, ResearchFailure, SafeFetcher
 from decisionflow.workflow.contracts import EvidenceBatch, ExecutionScope
 
@@ -34,11 +49,15 @@ class PersistedResearchTools:
         *,
         cache_seconds: int = 3600,
         curated_urls: tuple[str, ...] = (),
+        retrieval: RetrievalService | None = None,
+        claim: Claim | None = None,
     ) -> None:
         if not 0 <= cache_seconds <= 86400 or len(curated_urls) > 16:
             raise ValueError("Invalid research cache or curated index limits")
         for url in curated_urls:
             fetcher.policy.canonical(url)
+        self.retrieval = retrieval or RetrievalService(database)
+        self.claim = claim
         self.database = database
         self.scope = scope
         self.fetcher = fetcher
@@ -51,6 +70,9 @@ class PersistedResearchTools:
         database: Database,
         scope: ExecutionScope,
         settings: Settings,
+        *,
+        retrieval: RetrievalService | None = None,
+        claim: Claim | None = None,
     ) -> "PersistedResearchTools":
         return cls(
             database,
@@ -65,6 +87,8 @@ class PersistedResearchTools:
             ),
             cache_seconds=settings.research_cache_seconds,
             curated_urls=settings.research_curated_urls,
+            retrieval=retrieval,
+            claim=claim,
         )
 
     async def _authorize(self) -> None:
@@ -179,6 +203,7 @@ class PersistedResearchTools:
                     )
                     session.add(source)
                     await session.flush()
+                assert source.snapshot is not None
                 evidence = Evidence(
                     project_id=self.scope.project_id,
                     run_id=self.scope.run_id,
@@ -190,6 +215,7 @@ class PersistedResearchTools:
                 )
                 session.add(evidence)
                 await session.flush()
+            assert source.final_url is not None
             self.fetcher.policy.canonical(source.final_url)
             return (
                 EvidenceRef(
@@ -228,7 +254,10 @@ class PersistedResearchTools:
                     except ResearchFailure as exc:
                         failure = exc
                 else:
-                    # Local document retrieval belongs to the next implementation phase.
+                    batch = await self._knowledge(request)
+                    evidence.update({item.id: item for item in batch.evidence})
+                    references.update({item.id: item for item in batch.references})
+                    errors.extend(batch.errors)
                     continue
                 for url in urls:
                     try:
@@ -248,13 +277,206 @@ class PersistedResearchTools:
             errors=tuple(errors),
         )
 
+    async def _knowledge(self, request: KnowledgeRequest) -> EvidenceBatch:
+        async with self.database.sessions() as session:
+            previous = await session.scalar(
+                select(KnowledgeCollection).where(
+                    KnowledgeCollection.run_id == self.scope.run_id,
+                    KnowledgeCollection.project_id == self.scope.project_id,
+                    KnowledgeCollection.request_id == request.id,
+                )
+            )
+            if previous is not None:
+                if previous.query != request.query:
+                    raise ResearchFailure("invalid_tool", "Knowledge request ID changed query")
+                return EvidenceBatch.model_validate(previous.payload)
+        try:
+            # Four references per tool request respects the graph's 32-source budget
+            # even when eight requests fan out across both research branches.
+            hits = await self.retrieval.search(self.scope.project_id, request.query, top_k=4)
+        except DocumentError as exc:
+            raise ResearchFailure(
+                "timeout" if exc.category == "knowledge_timeout" else "source_unavailable",
+                "Project knowledge retrieval is unavailable",
+            ) from None
+        async with self.database.sessions.begin() as session:
+            if self.claim is not None:
+                run, _ = await owned(session, self.claim)
+                if run.id != self.scope.run_id or run.project_id != self.scope.project_id:
+                    raise PermissionError("Knowledge claim does not match execution scope")
+            lock = int.from_bytes(
+                hashlib.sha256(f"knowledge:{self.scope.run_id}:{request.id}".encode()).digest()[:8],
+                "big",
+                signed=True,
+            )
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock})
+            previous = await session.scalar(
+                select(KnowledgeCollection).where(
+                    KnowledgeCollection.run_id == self.scope.run_id,
+                    KnowledgeCollection.project_id == self.scope.project_id,
+                    KnowledgeCollection.request_id == request.id,
+                )
+            )
+            if previous is not None:
+                if previous.query != request.query:
+                    raise ResearchFailure("invalid_tool", "Knowledge request ID changed query")
+                return EvidenceBatch.model_validate(previous.payload)
+            evidence: dict[UUID, EvidenceRef] = {}
+            references: dict[UUID, SourceReference] = {}
+            now = datetime.now(UTC)
+            for hit in sorted(
+                hits, key=lambda hit: (str(hit.snapshot_id), hit.start, str(hit.chunk_id))
+            ):
+                snapshot = await session.scalar(
+                    select(DocumentSnapshot).where(
+                        DocumentSnapshot.id == hit.snapshot_id,
+                        DocumentSnapshot.document_id == hit.document_id,
+                        DocumentSnapshot.project_id == self.scope.project_id,
+                    )
+                )
+                chunk = await session.scalar(
+                    select(DocumentChunk)
+                    .join(DocumentIndex, DocumentChunk.index_id == DocumentIndex.id)
+                    .where(
+                        DocumentChunk.id == hit.chunk_id,
+                        DocumentChunk.project_id == self.scope.project_id,
+                        DocumentIndex.id == hit.index_id,
+                        DocumentIndex.project_id == self.scope.project_id,
+                        DocumentIndex.document_id == hit.document_id,
+                        DocumentIndex.snapshot_id == hit.snapshot_id,
+                    )
+                )
+                if chunk is None or (
+                    chunk.text,
+                    chunk.start_offset,
+                    chunk.end_offset,
+                    chunk.position,
+                    chunk.page,
+                    chunk.heading,
+                ) != (hit.text, hit.start, hit.end, hit.position, hit.page, hit.heading):
+                    raise ValueError("Knowledge hit changed its stored chunk provenance")
+                document = await session.scalar(
+                    select(Document).where(
+                        Document.id == hit.document_id, Document.project_id == self.scope.project_id
+                    )
+                )
+                if (
+                    snapshot is None
+                    or document is None
+                    or snapshot.text[hit.start : hit.end] != hit.text
+                ):
+                    raise ValueError("Knowledge citation does not match its scoped snapshot")
+                source = await session.scalar(
+                    select(Source).where(
+                        Source.project_id == self.scope.project_id,
+                        Source.document_snapshot_id == snapshot.id,
+                    )
+                )
+                if source is None:
+                    # Different requests/runs can cite the same immutable document snapshot.
+                    await session.execute(
+                        insert(Source)
+                        .values(
+                            id=uuid4(),
+                            project_id=self.scope.project_id,
+                            document_id=document.id,
+                            document_snapshot_id=snapshot.id,
+                            canonical_url=None,
+                            final_url=None,
+                            snapshot=None,
+                            content_hash=snapshot.text_hash,
+                            title=f"{document.filename[:180]} (v{document.version})",
+                            fetched_at=snapshot.created_at,
+                        )
+                        .on_conflict_do_nothing(constraint="source_document_snapshot")
+                    )
+                    source = await session.scalar(
+                        select(Source).where(
+                            Source.project_id == self.scope.project_id,
+                            Source.document_snapshot_id == snapshot.id,
+                        )
+                    )
+                assert source is not None
+                excerpt = hit.text[:1200]
+                location = f"characters {hit.start}:{hit.start + len(excerpt)}"
+                if hit.page is not None:
+                    location = f"page {hit.page}; {location}"
+                if hit.heading:
+                    location = f"{hit.heading[:80]}; {location}"
+                item = await session.scalar(
+                    select(Evidence).where(
+                        Evidence.run_id == self.scope.run_id,
+                        Evidence.project_id == self.scope.project_id,
+                        Evidence.source_id == source.id,
+                        Evidence.locator == location,
+                    )
+                )
+                if item is None:
+                    # Concurrent requests can cite the same chunk; keep its first identity.
+                    await session.execute(
+                        insert(Evidence)
+                        .values(
+                            id=uuid4(),
+                            project_id=self.scope.project_id,
+                            run_id=self.scope.run_id,
+                            source_id=source.id,
+                            chunk_id=hit.chunk_id,
+                            excerpt=excerpt,
+                            locator=location,
+                            relevance=max(0, hit.score),
+                            retrieved_at=now,
+                        )
+                        .on_conflict_do_nothing(constraint="evidence_replay")
+                    )
+                    item = await session.scalar(
+                        select(Evidence).where(
+                            Evidence.run_id == self.scope.run_id,
+                            Evidence.project_id == self.scope.project_id,
+                            Evidence.source_id == source.id,
+                            Evidence.locator == location,
+                        )
+                    )
+                assert item is not None
+                evidence[item.id] = EvidenceRef(
+                    id=item.id,
+                    source_id=source.id,
+                    excerpt=item.excerpt,
+                    locator=item.locator,
+                    relevance=item.relevance,
+                    retrieved_at=item.retrieved_at,
+                )
+                references[source.id] = SourceReference(
+                    id=source.id, title=source.title, document_id=document.id
+                )
+            batch = EvidenceBatch(
+                evidence=tuple(evidence.values()), references=tuple(references.values())
+            )
+            session.add(
+                KnowledgeCollection(
+                    project_id=self.scope.project_id,
+                    run_id=self.scope.run_id,
+                    request_id=request.id,
+                    query=request.query,
+                    payload=batch.model_dump(mode="json"),
+                )
+            )
+            return batch
+
     async def snapshots(self, source_ids: tuple[UUID, ...]) -> Mapping[UUID, str]:
         await self._authorize()
         if len(source_ids) > 32:
             raise ValueError("Too many source snapshots")
         async with self.database.sessions() as session:
             rows = await session.execute(
-                select(Source.id, Source.snapshot)
+                select(Source.id, func.coalesce(Source.snapshot, DocumentSnapshot.text))
+                .outerjoin(
+                    DocumentSnapshot,
+                    and_(
+                        DocumentSnapshot.id == Source.document_snapshot_id,
+                        DocumentSnapshot.document_id == Source.document_id,
+                        DocumentSnapshot.project_id == self.scope.project_id,
+                    ),
+                )
                 .join(Evidence, Evidence.source_id == Source.id)
                 .where(
                     Source.id.in_(source_ids),

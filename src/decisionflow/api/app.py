@@ -18,10 +18,12 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from decisionflow.api.documents import router as documents_router
+from decisionflow.api.knowledge import router as knowledge_router
 from decisionflow.api.projects import router as projects_router
 from decisionflow.api.research import router as research_router
 from decisionflow.api.runs import router as runs_router
 from decisionflow.config import Settings
+from decisionflow.knowledge.retrieval import RetrievalService
 from decisionflow.logging import configure_logging
 from decisionflow.persistence.database import Database
 
@@ -110,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         database = Database(settings)
         application.state.database = database
+        application.state.knowledge = RetrievalService(database, settings)
         # Startup validates readiness but leaves liveness available on dependency failure.
         application.state.startup_ready = await database.ready()
         try:
@@ -117,11 +120,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await database.close()
             application.state.database = None
+            application.state.knowledge = None
 
     app = FastAPI(
         title="DecisionFlow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.include_router(projects_router)
+    app.include_router(knowledge_router)
     app.include_router(documents_router)
     app.include_router(runs_router)
     app.include_router(research_router)

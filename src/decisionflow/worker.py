@@ -103,7 +103,7 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                                 run, _ = await owned(session, claim)
                                 research = run.effective_config.get("workflow") == "research"
                             if research:
-                                await execute_research(database, claim)
+                                await execute_research(database, claim, embedder=embedder)
                             else:
                                 await execute_diagnostic(database, claim)
 

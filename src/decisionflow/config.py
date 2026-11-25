@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     document_max_chunks: int = Field(default=2000, ge=1, le=5000)
     document_index_timeout_seconds: float = Field(default=120, gt=0, le=600)
 
+    knowledge_top_k: int = Field(default=6, ge=1, le=12)
+    knowledge_min_score: float = Field(default=0.3, ge=0, le=1, allow_inf_nan=False)
+    knowledge_candidate_limit: int = Field(default=128, ge=16, le=256)
+    knowledge_timeout_seconds: float = Field(default=15, gt=0, le=60)
+
     external_actions_enabled: Literal[False] = False
 
     @model_validator(mode="after")

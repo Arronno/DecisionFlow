@@ -204,15 +204,36 @@ class Source(Identity, Base):
 
     __tablename__ = "sources"
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
-    canonical_url: Mapped[str] = mapped_column(String(2048))
-    final_url: Mapped[str] = mapped_column(String(2048))
+    canonical_url: Mapped[str | None] = mapped_column(String(2048))
+    final_url: Mapped[str | None] = mapped_column(String(2048))
     title: Mapped[str] = mapped_column(String(200))
     content_hash: Mapped[str] = mapped_column(String(64))
-    snapshot: Mapped[str] = mapped_column(Text)
+    snapshot: Mapped[str | None] = mapped_column(Text)
+    document_id: Mapped[UUID | None]
+    document_snapshot_id: Mapped[UUID | None]
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         UniqueConstraint("id", "project_id", name="source_scope"),
-        CheckConstraint("length(snapshot) BETWEEN 1 AND 100000", name="source_size"),
+        CheckConstraint(
+            "snapshot IS NULL OR length(snapshot) BETWEEN 1 AND 100000", name="source_size"
+        ),
+        ForeignKeyConstraint(
+            ["document_snapshot_id", "document_id", "project_id"],
+            [
+                "document_snapshots.id",
+                "document_snapshots.document_id",
+                "document_snapshots.project_id",
+            ],
+        ),
+        UniqueConstraint("project_id", "document_snapshot_id", name="source_document_snapshot"),
+        CheckConstraint(
+            "(document_snapshot_id IS NULL AND document_id IS NULL AND "
+            "canonical_url IS NOT NULL AND final_url IS NOT NULL AND snapshot IS NOT NULL) OR "
+            "(document_snapshot_id IS NOT NULL AND document_id IS NOT NULL "
+            "AND canonical_url IS NULL "
+            "AND final_url IS NULL AND snapshot IS NULL)",
+            name="source_location",
+        ),
         Index("source_cache", "project_id", "canonical_url", "fetched_at"),
     )
 
@@ -222,6 +243,7 @@ class Evidence(Identity, Base):
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
     run_id: Mapped[UUID] = mapped_column(index=True)
     source_id: Mapped[UUID] = mapped_column(index=True)
+    chunk_id: Mapped[UUID | None]
     excerpt: Mapped[str] = mapped_column(Text)
     locator: Mapped[str] = mapped_column(String(200))
     relevance: Mapped[float] = mapped_column(Float)
@@ -229,7 +251,10 @@ class Evidence(Identity, Base):
     __table_args__ = (
         ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
         ForeignKeyConstraint(["source_id", "project_id"], ["sources.id", "sources.project_id"]),
-        UniqueConstraint("run_id", "source_id", name="evidence_replay"),
+        UniqueConstraint("run_id", "source_id", "locator", name="evidence_replay"),
+        ForeignKeyConstraint(
+            ["chunk_id", "project_id"], ["document_chunks.id", "document_chunks.project_id"]
+        ),
         CheckConstraint("length(excerpt) BETWEEN 1 AND 1200", name="evidence_size"),
         CheckConstraint("relevance BETWEEN 0 AND 1", name="evidence_relevance"),
     )
@@ -367,6 +392,7 @@ class DocumentChunk(Identity, Base):
     page: Mapped[int | None] = mapped_column(Integer)
     heading: Mapped[str | None] = mapped_column(String(200))
     __table_args__ = (
+        UniqueConstraint("id", "project_id", name="chunk_scope"),
         ForeignKeyConstraint(
             ["index_id", "project_id", "model_fingerprint"],
             [
@@ -390,4 +416,17 @@ class DocumentChunk(Identity, Base):
             name="chunk_bounds",
         ),
         CheckConstraint("page IS NULL OR page BETWEEN 1 AND 200", name="chunk_page"),
+    )
+
+
+class KnowledgeCollection(Identity, Base):
+    __tablename__ = "knowledge_collections"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    run_id: Mapped[UUID]
+    request_id: Mapped[UUID]
+    query: Mapped[str] = mapped_column(String(200))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        UniqueConstraint("run_id", "request_id", name="knowledge_request_replay"),
     )

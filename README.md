@@ -37,16 +37,16 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3, Stage 3 — tokenizer-aware chunks, verified local MiniLM
-embeddings, and project-scoped pgvector indexes. Extraction and research
-orchestration remain complete. Search/research retrieval is the next stage;
-index readiness is reported separately from document extraction.
+**Status:** Phase 3, Stage 4 — project-filtered local retrieval and document-backed
+research citations, with replay-stable evidence and exact snapshot provenance.
+Extraction, local indexes, and research orchestration are connected. Approved
+memory and conversation context management are the next stages.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 The badges cover the full planned stack. The LangGraph workflow currently uses
 mock fixtures; document extraction and local indexes are available through the
-API. MCP, research retrieval, and approved memory arrive in later stages. GitHub Codespaces is optional. Exact installed versions are in
+API, including project knowledge retrieval. MCP and approved memory arrive later. GitHub Codespaces is optional. Exact installed versions are in
 [uv.lock](uv.lock).
 
 ## Mock research workflow
@@ -93,8 +93,9 @@ The API returns 202 and a document UUID. Read its status at
 `/api/v1/projects/{project_id}/documents/{document_id}`. The worker checks the
 stored bytes and runs extraction in a resource-limited subprocess. Documents
 transition `queued` → `extracted` or `failed`, with a safe error category.
-Responses still report `searchable: false`; indexing is a separate explicit
-operation below, and research retrieval is not implemented.
+Indexing remains a separate explicit operation below. A compatible ready index
+makes `searchable` true for document-filtered retrieval; `default_searchable` also
+requires that no newer document revision exists.
 Supported inputs are UTF-8 `.txt`/`.md` and `.pdf`, up to 10 MiB. PDF validation
 happens asynchronously: encrypted, malformed, oversized, or textless PDFs fail clearly.
 
@@ -221,8 +222,8 @@ further batches/DB writes, while an already executing thread may finish its boun
 batch. Calls on the shared model are serialized. These defaults bound work and
 memory growth but are not an OS hard memory limit for the worker.
 
-`ready` means vectors are stored; `searchable` remains false until Stage 4 adds
-project-filtered retrieval and research citations. The model is primarily English;
+`ready` means vectors are stored. A compatible selected index is now searchable
+through the project knowledge endpoint below. The model is primarily English;
 Unicode offset checks do not establish multilingual retrieval quality. No retrieval
 accuracy claim is made by these storage tests.
 
@@ -240,6 +241,67 @@ The database command requires an existing disposable loopback `_test` database;
 its fixtures clear test data. Tests use CPU-only inference and local files.
 See [FastEmbed's model API](https://github.com/qdrant/fastembed/blob/main/fastembed/text/text_embedding.py)
 and [pgvector's SQLAlchemy integration](https://github.com/pgvector/pgvector-python#sqlalchemy).
+
+## Project knowledge retrieval
+
+Apply migration 0007 and refresh runtime grants. With extracted/indexed documents
+and the verified local model cache, search a project using:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/v1/projects/${PROJECT_ID}/knowledge/search" \
+  -H "Authorization: Bearer ${OPERATOR_API_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"How do workers renew leases?"}'
+```
+
+Responses contain exact chunk text, document/version/snapshot/index/chunk IDs,
+page/heading and character offsets, and cosine similarity scores. **Scores rank
+retrieval matches; they are not probabilities or verified factual support.**
+The default minimum score is 0.30, an initial configurable heuristic rather than
+a calibrated quality guarantee. The default result cap is six (`top_k` can request
+fewer, up to the operator's configured cap; the absolute maximum is twelve).
+SQL filters project, ready index and current model fingerprint before ranking.
+
+By default, only current revision tips are considered. An uploaded but unindexed
+or failed revision suppresses its predecessor, avoiding silent use of outdated
+facts. To intentionally search a historical version, include its UUID in
+`document_ids` (maximum sixteen, all must belong to the project or the request
+returns 404). Filenames are not document identities. For each document, the most
+recently completed ready compatible index is selected. Adjacent/overlapping hits
+and repeated text within one document are suppressed from a bounded candidate pool
+(default 128, maximum 256), so fewer than `top_k` results may be returned.
+
+Empty projects return no hits without loading the model. Missing/corrupt model
+files return 503 when query embeddings are needed. Queries are limited to 1,000
+characters and the model's 256-token input cap; overlong queries are rejected, not
+silently truncated. Retrieval has a default 15-second deadline and no automatic
+network/model downloads. Set `KNOWLEDGE_*` limits in `.env.example` deliberately.
+
+The research worker now implements `retrieve_knowledge` using the same service.
+Model roles supply a query; the execution scope supplies the project. Graph tools
+cap each request at four hits to stay within the overall 32-source budget.
+Document sources reference immutable extraction snapshots; evidence stores exact
+excerpts (up to 1,200 characters) and locators. Multiple chunks can cite one
+source, and final reports verify excerpts against the scoped stored snapshot.
+Source references use version-specific `document_id` values instead of URLs.
+
+Each successful knowledge request—including an empty result—is persisted by
+run/request ID. Recovery reuses its original evidence, scores and source identities
+even if new indexes or document versions appear. A targeted follow-up needs a new
+request ID to retrieve afresh. Reusing an ID with a different query is rejected.
+The first citation of a repeated source/locator retains its original evidence
+identity and score. Retrieval settings/model identity are snapshotted per run.
+
+Mock role execution can now consume real project text through local embeddings;
+its semantic assessments remain explicitly synthetic. Standalone demo/evaluation
+fixtures remain unchanged and fully synthetic. Local retrieval sends no text to an
+external service. If you explicitly enable a live Gemini research run, selected
+project excerpts become part of that run's model context, alongside other evidence.
+No live Gemini calls are made by tests. A small labeled English corpus checks local
+ranking as a smoke test, not a broad retrieval-quality benchmark.
+
+See [research tool provenance](docs/research-tools.md#document-knowledge-and-provenance)
+for persistence, replay and migration details.
 
 ## Phase 2 acceptance evaluation
 

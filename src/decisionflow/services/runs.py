@@ -119,6 +119,20 @@ async def submit(
             config["requested_thread"] = requested_thread
             config["workflow"] = workflow
             if workflow == "research":
+                from decisionflow.knowledge.embedding_model import FINGERPRINT
+
+                config["knowledge_policy"] = {
+                    "fingerprint": FINGERPRINT,
+                    **{
+                        field: getattr(settings, field)
+                        for field in (
+                            "knowledge_top_k",
+                            "knowledge_min_score",
+                            "knowledge_candidate_limit",
+                            "knowledge_timeout_seconds",
+                        )
+                    },
+                }
                 from decisionflow.workflow.contracts import WorkflowLimits
 
                 config["limits"] = WorkflowLimits(

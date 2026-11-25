@@ -1,7 +1,7 @@
 # Research workflow — Phase 2
 
 The graph supports injected synthetic or Gemini roles and persisted source tools.
-The standalone demo remains entirely synthetic and offline. Stage 4 connects the
+The standalone demo remains entirely synthetic and offline. Phase 2, Stage 4 connects the
 graph to the worker and scoped research API; existing diagnostic runs keep their
 Phase 1 path.
 
@@ -10,7 +10,7 @@ flowchart TD
     Start --> Prepare[Validate scope and deadline]
     Prepare --> Planner
     Planner --> External[External source collection]
-    Planner --> Knowledge[Knowledge placeholder]
+    Planner --> Knowledge[Project document retrieval]
     External --> Join[Join both branches]
     Knowledge --> Join
     Join --> Analysis
@@ -61,7 +61,7 @@ The CLI demo explicitly uses `InMemorySaver`, which loses state on process exit.
 The PostgreSQL integration test rebuilds the graph with fresh checkpointer
 connections and resumes a failed parallel branch without rerunning its successful
 sibling or planner. Production callers can pass the existing `checkpoint_saver`
-context. Stage 4 adds queue lease fencing and durable provider reservations.
+context. Phase 2, Stage 4 adds queue lease fencing and durable provider reservations.
 The final report-ready state is a graph endpoint, not a human-review interrupt.
 
 The standalone mock role-call counters describe completed graph node updates,
@@ -85,8 +85,9 @@ and durable usage, omitting internal role response caches. The `/report` suffix
 returns a validated `DecisionBrief` once the run is `awaiting_review`; pending or
 failed reports return 409, and mismatched project/run lookups return 404. The brief
 is persisted in the run result and remains draft material; approval, ticket writes
-and actual human-review interrupts arrive in Phase 4. No new migration is needed
-for Stage 4: it uses existing run/result/attempt and source tables.
+and actual human-review interrupts arrive in Phase 4. No new migration was needed
+for Phase 2, Stage 4: it used existing run/result/attempt and source tables.
+Phase 3 document retrieval requires migration `0007_knowledge_retrieval`.
 
 The worker dispatches by the run's frozen workflow identity. Research runs compile
 the graph with PostgreSQL checkpoints under a project/thread/run key. Checkpoint
@@ -219,8 +220,9 @@ validation; the unsupported recommendation consumes at most one synthesis schema
 repair. These checks supplement the existing SSRF, prompt-boundary, provenance,
 budget, quota, stale-claim and crash-recovery tests.
 
-Phase 2 is complete against these synthetic acceptance criteria. Knowledge
-retrieval is still a placeholder; ingestion/embeddings/memory belong to Phase 3.
+Phase 2 is complete against these synthetic acceptance criteria. Phase 3, Stage 4
+now connects project-scoped document retrieval and citations;
+approved memory/context management remain later Phase 3 stages.
 MCP routing, actual human-review interrupts and approved ticket/memory writes
 remain Phase 4. Broader operational hardening remains Phase 5. A real-key Gemini
 smoke and real semantic-quality evaluation have not been performed; all current

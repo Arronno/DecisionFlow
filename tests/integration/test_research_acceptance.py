@@ -106,7 +106,7 @@ async def test_submission_to_persisted_report_acceptance(database, monkeypatch, 
     )
     database.settings = settings
 
-    async def scenario_handler(db, claim):
+    async def scenario_handler(db, claim, **kwargs):
         async with db.sessions() as session:
             job = await session.get(Job, claim.id)
             run = await session.get(Run, job.run_id)
@@ -231,7 +231,7 @@ async def test_invalid_report_is_withheld_at_api_boundary(database, monkeypatch,
                 }
             return result
 
-    async def handler(db, claim):
+    async def handler(db, claim, **kwargs):
         async with db.sessions() as session:
             job = await session.get(Job, claim.id)
             run = await session.get(Run, job.run_id)
