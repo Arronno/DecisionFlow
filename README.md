@@ -37,16 +37,16 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3, Stage 4 — project-filtered local retrieval and document-backed
-research citations, with replay-stable evidence and exact snapshot provenance.
-Extraction, local indexes, and research orchestration are connected. Approved
-memory and conversation context management are the next stages.
+**Status:** Phase 3, Stage 5 — approved-memory foundations, bounded conversation
+context, and versioned extractive summaries are connected to research execution.
+Project retrieval and document citations remain available. Multi-turn recovery and
+broader retrieval evaluation are the final Phase 3 stage.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 The badges cover the full planned stack. The LangGraph workflow currently uses
 mock fixtures; document extraction and local indexes are available through the
-API, including project knowledge retrieval. MCP and approved memory arrive later. GitHub Codespaces is optional. Exact installed versions are in
+API, including project knowledge retrieval. Operator-approved memory is available; MCP and interactive report review arrive later. GitHub Codespaces is optional. Exact installed versions are in
 [uv.lock](uv.lock).
 
 ## Mock research workflow
@@ -732,3 +732,81 @@ rate limits are safety controls, not guarantees about Google's current quotas.
 
 Each stage ends with relevant checks and a reviewable diff. The developer reviews
 and commits it before the next stage begins. No automatic commits or publishing.
+
+
+## Approved memory and conversation context
+
+Apply `uv run alembic upgrade head` before starting the API/worker; this stage adds
+migration `0008_memory_context`. Re-run `init-runtime-role` if your administrator
+has not configured default grants for new tables.
+
+All endpoints below require the operator bearer token. Create a candidate with a
+client-generated UUID, then make an explicit, separate approval or rejection:
+
+```bash
+curl -X POST "$API_URL/api/v1/projects/$PROJECT_ID/memories" \
+  -H "Authorization: Bearer $OPERATOR_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"11111111-1111-4111-8111-111111111111","kind":"preference","content":"Prefer local PostgreSQL for persistence"}'
+
+curl -X POST "$API_URL/api/v1/projects/$PROJECT_ID/memories/11111111-1111-4111-8111-111111111111/decision" \
+  -H "Authorization: Bearer $OPERATOR_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"decision":"approved","actor":"local-operator","reason":"Reviewed project preference"}'
+```
+
+Candidate UUIDs and identical decisions are replay-safe; changing an existing
+candidate/decision returns 409. `actor` records the operator's supplied label, not
+a separately authenticated user identity. Pending/rejected entries never enter
+memory selection. Preferences come directly from the operator. Other supported
+kinds (`decision`, `research_summary`, `recommendation`) require `source_run_id`
+and cannot be approved until that report itself is approved. The report approval
+workflow arrives in Phase 4; this stage provides no shortcut around it.
+
+To change a preference, create a candidate with `supersedes_id` pointing to the
+active memory, then approve it. The old version remains immutable and stops being
+selected only after approval. List candidates, decisions and active flags using
+`GET /api/v1/projects/{project_id}/memories?offset=0&limit=20` (maximum 100).
+Selection considers at most the latest 64 approved active candidates, prioritizes
+preferences, and lexically ranks matching historical research; it includes up to
+eight memories with approval/report provenance. Historical memories are explicitly
+marked as not freshly verified and never create evidence IDs.
+
+Research submission freezes selected memories, the latest summary, and up to four
+complete previous turns in the run's configuration. Later approvals or summaries
+do not change that run's context during retries. Finishing a report atomically
+records its user question and assistant executive summary, linked to the canonical
+report by run ID. This is conversation continuity, not approval of its contents.
+Failed/incomplete runs do not produce a conversation turn. A thread's active run
+must be resolved before another run can use that thread; report resolution remains
+Phase 4 functionality.
+
+After six completed turns, deterministic local compression creates an immutable
+summary version covering all but the latest four. It quotes whole user/assistant
+entries from at most 20 older turns within 2,000 ASCII-serialized bytes, records
+omissions and source run IDs, and makes no model request. It may omit long turns
+entirely. Raw turns, canonical reports and approved preferences remain authoritative;
+this lossy convenience does not promise to retain every constraint or uncertainty.
+Read paginated raw turns and recent summary versions at
+`GET /api/v1/projects/{project_id}/threads/{thread_id}/context?after=0&limit=20`.
+`after` is an exclusive turn sequence; summaries return newest first.
+
+Prompt assembly preserves current policy, request and research evidence, then
+adds approved memories, summary and complete recent turns as space permits.
+It never slices paired turns or drops required research evidence to fit. The
+default input target is 12,000 estimated tokens, with a 32,000-token context-window
+allowance reserving the configured output limit and 1,024 tokens for thinking.
+Sizing uses an explicitly marked ASCII-JSON-bytes/2 heuristic, not a provider token
+count or a guaranteed upper bound. The existing stricter byte-based quota
+reservation remains in force; actual provider usage is settled by the budget gate.
+`context_assembled` events record the estimate without prompt contents. Required
+context that cannot fit stops before provider dispatch with
+`context_budget_exhausted`. Optional continuity may be omitted; approved memory is
+never silently rewritten or deleted. Configure `CONTEXT_INPUT_TARGET`,
+`CONTEXT_WINDOW_TOKENS`, and `CONTEXT_THINKING_RESERVE` before submission to freeze
+new limits into the run.
+
+For the implementation, read `services/memory.py`, `services/conversation.py`,
+`services/context.py`, then `workflow/execution.py`. Memory decisions, raw turns and
+summary versions reject updates in PostgreSQL. Downgrading with memory/history
+requires explicit export/removal rather than silently discarding it.

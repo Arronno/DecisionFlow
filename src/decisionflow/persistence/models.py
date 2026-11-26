@@ -71,6 +71,7 @@ class Run(Identity, Base):
         UniqueConstraint("project_id", "idempotency_key", name="run_idempotency"),
         ForeignKeyConstraint(["thread_id", "project_id"], ["threads.id", "threads.project_id"]),
         UniqueConstraint("id", "project_id", name="run_scope"),
+        UniqueConstraint("id", "thread_id", "project_id", name="run_thread_scope"),
         CheckConstraint(
             "status IN ('queued','running','awaiting_review','paused_quota',"
             "'approved','rejected','failed','cancelled','succeeded')",
@@ -429,4 +430,85 @@ class KnowledgeCollection(Identity, Base):
     __table_args__ = (
         ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
         UniqueConstraint("run_id", "request_id", name="knowledge_request_replay"),
+    )
+
+
+class Memory(Identity, Base):
+    __tablename__ = "memories"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    content: Mapped[str] = mapped_column(Text)
+    source_run_id: Mapped[UUID | None]
+    supersedes_id: Mapped[UUID | None]
+    __table_args__ = (
+        UniqueConstraint("id", "project_id", name="memory_scope"),
+        ForeignKeyConstraint(["source_run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        ForeignKeyConstraint(
+            ["supersedes_id", "project_id"], ["memories.id", "memories.project_id"]
+        ),
+        CheckConstraint(
+            "kind IN ('preference','decision','research_summary','recommendation')",
+            name="memory_kind",
+        ),
+        CheckConstraint("length(trim(content)) BETWEEN 1 AND 1000", name="memory_content"),
+        CheckConstraint(
+            "(kind = 'preference') = (source_run_id IS NULL)", name="memory_provenance"
+        ),
+    )
+
+
+class MemoryDecision(Identity, Base):
+    __tablename__ = "memory_decisions"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    memory_id: Mapped[UUID] = mapped_column(unique=True)
+    decision: Mapped[str] = mapped_column(String(10))
+    actor: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(String(1000))
+    __table_args__ = (
+        ForeignKeyConstraint(["memory_id", "project_id"], ["memories.id", "memories.project_id"]),
+        CheckConstraint("decision IN ('approved','rejected')", name="memory_decision"),
+        CheckConstraint(
+            "length(trim(actor)) > 0 AND length(trim(reason)) > 0", name="memory_approval_actor"
+        ),
+    )
+
+
+class ConversationTurn(Identity, Base):
+    __tablename__ = "conversation_turns"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    thread_id: Mapped[UUID]
+    run_id: Mapped[UUID] = mapped_column(unique=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    user_text: Mapped[str] = mapped_column(Text)
+    assistant_text: Mapped[str] = mapped_column(Text)
+    __table_args__ = (
+        ForeignKeyConstraint(["thread_id", "project_id"], ["threads.id", "threads.project_id"]),
+        ForeignKeyConstraint(
+            ["run_id", "thread_id", "project_id"],
+            ["runs.id", "runs.thread_id", "runs.project_id"],
+        ),
+        UniqueConstraint("thread_id", "sequence", name="conversation_sequence"),
+        CheckConstraint(
+            "sequence > 0 AND length(user_text) BETWEEN 1 AND 4000 "
+            "AND length(assistant_text) BETWEEN 1 AND 4000",
+            name="conversation_size",
+        ),
+    )
+
+
+class ConversationSummary(Identity, Base):
+    __tablename__ = "conversation_summaries"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    thread_id: Mapped[UUID]
+    version: Mapped[int] = mapped_column(Integer)
+    through_sequence: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    __table_args__ = (
+        ForeignKeyConstraint(["thread_id", "project_id"], ["threads.id", "threads.project_id"]),
+        UniqueConstraint("thread_id", "version", name="summary_version"),
+        UniqueConstraint("thread_id", "through_sequence", name="summary_coverage"),
+        CheckConstraint(
+            "version > 0 AND through_sequence > 0 AND octet_length(content) BETWEEN 1 AND 2000",
+            name="summary_size",
+        ),
     )

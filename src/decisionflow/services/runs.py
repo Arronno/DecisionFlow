@@ -120,7 +120,19 @@ async def submit(
             config["workflow"] = workflow
             if workflow == "research":
                 from decisionflow.knowledge.embedding_model import FINGERPRINT
+                from decisionflow.services.conversation import snapshot as context_snapshot
 
+                config["context_policy"] = {
+                    field: getattr(settings, field)
+                    for field in (
+                        "context_input_target",
+                        "context_window_tokens",
+                        "context_thinking_reserve",
+                    )
+                }
+                config["context_snapshot"] = await context_snapshot(
+                    session, project_id, thread_id, question
+                )
                 config["knowledge_policy"] = {
                     "fingerprint": FINGERPRINT,
                     **{

@@ -27,6 +27,8 @@ from decisionflow.persistence.models import LLMAttempt
 from decisionflow.persistence.queue import Claim
 from decisionflow.research.fetch import FetchPolicy, SafeFetcher, Snapshot
 from decisionflow.research.tools import PersistedResearchTools
+from decisionflow.services.context import ContextOverflow, assemble
+from decisionflow.services.conversation import record
 from decisionflow.services.runs import event
 from decisionflow.workflow.contracts import (
     EvidenceBatch,
@@ -145,6 +147,9 @@ class DurableRoles:
                         "research_curated_urls", []
                     ),
                 }
+                frozen_context = run.effective_config.get("context_snapshot", {})
+                context_policy = run.effective_config.get("context_policy", {})
+                output_limit = run.effective_config["output_per_call"]
                 expired = False
         if expired:
             raise ExecutionHalted
@@ -152,12 +157,28 @@ class DurableRoles:
             return cached["output"]
         # Include the actual role prompt, structured schema and all evidence in the
         # conservative byte-based input reservation, not just the user's question.
-        estimate = (
-            len(json.dumps(dict(context), ensure_ascii=True).encode())
-            + len(json.dumps(SCHEMAS[role].model_json_schema()).encode())
+        overhead = (
+            len(json.dumps(SCHEMAS[role].model_json_schema()).encode())
             + sum(len(str(message.content).encode()) for message in role_messages(role, {}, repair))
             + 1500
         )
+        try:
+            context, prompt_estimate = assemble(
+                context,
+                frozen_context,
+                overhead=(overhead + 1) // 2,
+                target=context_policy.get("context_input_target", 12000),
+                window=context_policy.get("context_window_tokens", 32000),
+                output=output_limit,
+                thinking=context_policy.get("context_thinking_reserve", 1024),
+            )
+        except ContextOverflow:
+            async with self.database.sessions.begin() as session:
+                run, now = await owned(session, self.claim)
+                stop(run, session, now, Halt("context_budget_exhausted"))
+            raise ExecutionHalted from None
+        # Keep the stricter byte-based quota reservation used by the provider gate.
+        estimate = len(json.dumps(dict(context), ensure_ascii=True).encode()) + overhead
         try:
             reservation = await self.gate.reserve(self.claim, node, estimate)
         except Halt:
@@ -165,6 +186,19 @@ class DurableRoles:
             raise ExecutionHalted from None
         if reservation is None:
             raise ExecutionHalted
+        async with self.database.sessions.begin() as session:
+            run, _ = await owned(session, self.claim)
+            event(
+                run,
+                session,
+                "context_assembled",
+                {
+                    "node": node,
+                    "estimated_tokens": prompt_estimate,
+                    "estimate_method": "ascii_json_bytes_div_2",
+                    "estimated": True,
+                },
+            )
         started = perf_counter()
         result, failure = None, None
         try:
@@ -360,6 +394,7 @@ async def execute(
                 if current.status == "awaiting_review":
                     report = DecisionBrief.model_validate(result["report"])
                     current.result = {**current.result, "report": report.model_dump(mode="json")}
+                    await record(session, current, report.executive_summary)
                 event(
                     current,
                     session,

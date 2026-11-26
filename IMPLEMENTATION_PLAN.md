@@ -1091,3 +1091,62 @@ read-only cache. No live Gemini or external research calls were made. This small
 ranking check does not establish broad semantic retrieval quality.
 Phase 3 Stage 4 is complete. Stop for user review and commit before Stage 5
 approved-memory foundations, context budgets and versioned summaries.
+
+Phase 3 Stage 5 implemented (2026-11-26): added approved-memory foundations,
+immutable conversation turns and versioned summaries, and local prompt budgeting.
+Migration 0008 stores bounded memory candidates with scoped report/supersession
+provenance and separate immutable operator decisions. Pending/rejected candidates
+are excluded from selection; direct operator preferences cannot claim scraped
+report provenance. Other memory kinds require a research report and cannot become
+active until that report is approved. Interactive report approval remains Phase 4.
+Supersession preserves history and takes effect only after explicit approval;
+project-row serialization makes competing approvals deterministic. Candidate UUIDs
+and identical decisions replay safely. The actor is an operator-supplied audit
+label, not a separately verified user identity.
+
+Memory selection considers at most 64 active candidates, prioritizes preferences,
+lexically ranks matching historical research, and selects up to eight entries with
+approval/report references and an explicit not-freshly-verified marker. Research
+submission freezes this selection, the latest summary and four complete previous
+turns using its existing transaction, avoiding nested connection-pool acquisition.
+These untrusted continuity inputs do not create evidence or change workflow scope.
+The existing draft report/checkpoint boundary remains separate from memory approval.
+
+Report completion atomically appends a question/executive-summary turn linked to
+the canonical report; replays do not duplicate or overwrite it. Composite foreign
+keys prevent cross-project and wrong-thread run references. Six completed turns
+trigger a new immutable, deterministic extractive summary covering all but the
+latest four. Summary assembly considers at most 20 older turns, preserves whole
+quoted pairs and run IDs within 2,000 ASCII-serialized bytes, and records omissions.
+Long turns may be omitted entirely. This deliberately lossy convenience does not
+guarantee retention of every constraint, uncertainty or evidence detail; raw turns,
+canonical reports and separately approved preferences remain authoritative. Scoped,
+bounded API reads expose candidates/decisions, raw turns and summary versions.
+No summarization model requests or automatic memory promotion were added.
+
+Prompt assembly preserves required policy/request/research evidence and admits
+approved memories, summary and whole recent turns within the remaining allowance.
+Defaults are a 12,000 estimated-token input target and a 32,000-token context window,
+reserving configured output space and 1,024 thinking tokens. The ASCII JSON bytes/2
+heuristic is explicitly an estimate, not a guaranteed token bound or a live-provider
+calibration; the pre-existing stricter byte-based quota reservation and actual usage
+settlement remain intact. Context events record estimates without prompt contents.
+Required context overflow stops before dispatch with context_budget_exhausted.
+Policies and snapshots are frozen per run; later approvals do not affect retries.
+README/env/research documentation describe operation, limits and deferred review work.
+
+Stage 5 validation: all 347 tests passed on a freshly migrated disposable PostgreSQL
+database, including the existing cached real-model checks (232 non-database and
+115 integration tests). New coverage exercises approval/rejection restrictions,
+concurrent supersession, immutable history, project/thread isolation, frozen context,
+whole-turn budgeting, output/thinking reservations, Unicode summary omissions,
+versioned compression, replay-safe report recording and data-bearing downgrade
+protection. Clean downgrade/re-upgrade, Ruff, formatting, strict mypy, dependency
+compatibility, synthetic workflow evaluation, wheel/sdist and runtime image builds
+passed. A non-root, read-only, network-disabled container validated the memory/
+continuity API schema and local context assembly. The disposable PostgreSQL
+container was removed after validation. No live Gemini or external research calls
+were made; no model downloads were required. Summaries and token sizing remain
+local and deterministic.
+Phase 3 Stage 5 is complete. Stop for user review and commit before Stage 6
+multi-turn/retrieval recovery, labeled evaluation fixtures and phase documentation.

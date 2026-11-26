@@ -222,8 +222,9 @@ budget, quota, stale-claim and crash-recovery tests.
 
 Phase 2 is complete against these synthetic acceptance criteria. Phase 3, Stage 4
 now connects project-scoped document retrieval and citations;
-approved memory/context management remain later Phase 3 stages.
-MCP routing, actual human-review interrupts and approved ticket/memory writes
+Phase 3, Stage 5 adds explicit operator memory decisions, frozen continuity,
+versioned extractive summaries and prompt budgeting (see the README).
+MCP routing, actual human-review interrupts, report approval and ticket/report-memory promotion
 remain Phase 4. Broader operational hardening remains Phase 5. A real-key Gemini
 smoke and real semantic-quality evaluation have not been performed; all current
 model adapter tests use in-memory HTTP responses.

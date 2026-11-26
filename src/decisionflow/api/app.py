@@ -19,6 +19,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from decisionflow.api.documents import router as documents_router
 from decisionflow.api.knowledge import router as knowledge_router
+from decisionflow.api.memory import router as memory_router
 from decisionflow.api.projects import router as projects_router
 from decisionflow.api.research import router as research_router
 from decisionflow.api.runs import router as runs_router
@@ -126,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="DecisionFlow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.include_router(projects_router)
+    app.include_router(memory_router)
     app.include_router(knowledge_router)
     app.include_router(documents_router)
     app.include_router(runs_router)
