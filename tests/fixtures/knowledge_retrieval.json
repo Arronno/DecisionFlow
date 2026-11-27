@@ -1,0 +1,13 @@
+{
+  "description": "Small English engineering corpus; measures ranking only, not factual support.",
+  "documents": {
+    "leases": "Workers claim queued jobs using expiring leases. Heartbeats renew ownership. Lease tokens reject stale workers after a crash.",
+    "embeddings": "Document embeddings are normalized 384 dimensional vectors. Token windows preserve character offsets into immutable snapshots.",
+    "gardening": "Tomato plants need sunlight, water and fertile soil to produce healthy fruit."
+  },
+  "queries": [
+    {"text": "How do worker heartbeats renew leases and reject stale ownership?", "relevant": "leases"},
+    {"text": "How are document embedding vectors normalized and chunk offsets preserved?", "relevant": "embeddings"},
+    {"text": "What do tomato plants need to grow healthy fruit?", "relevant": "gardening"}
+  ]
+}

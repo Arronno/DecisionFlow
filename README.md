@@ -37,10 +37,10 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3, Stage 5 — approved-memory foundations, bounded conversation
-context, and versioned extractive summaries are connected to research execution.
-Project retrieval and document citations remain available. Multi-turn recovery and
-broader retrieval evaluation are the final Phase 3 stage.
+**Status:** Phase 3 complete — document ingestion, local retrieval, exact citations,
+operator-approved memory, and bounded conversation context are connected and tested
+through worker restart recovery. The next milestone is interactive human review
+and approved actions through MCP (Phase 4).
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -776,7 +776,8 @@ Research submission freezes selected memories, the latest summary, and up to fou
 complete previous turns in the run's configuration. Later approvals or summaries
 do not change that run's context during retries. Finishing a report atomically
 records its user question and assistant executive summary, linked to the canonical
-report by run ID. This is conversation continuity, not approval of its contents.
+report by run ID. Follow-up context records the prior report’s review status at
+submission, so rejected drafts remain explicitly labeled. This is conversation continuity, not approval of its contents.
 Failed/incomplete runs do not produce a conversation turn. A thread's active run
 must be resolved before another run can use that thread; report resolution remains
 Phase 4 functionality.
@@ -810,3 +811,7 @@ For the implementation, read `services/memory.py`, `services/conversation.py`,
 `services/context.py`, then `workflow/execution.py`. Memory decisions, raw turns and
 summary versions reject updates in PostgreSQL. Downgrading with memory/history
 requires explicit export/removal rather than silently discarding it.
+
+
+Phase 3 end-to-end validation and the small labeled local retrieval check are
+explained in [knowledge and continuity validation](docs/knowledge-evaluation.md).

@@ -1150,3 +1150,32 @@ were made; no model downloads were required. Summaries and token sizing remain
 local and deterministic.
 Phase 3 Stage 5 is complete. Stop for user review and commit before Stage 6
 multi-turn/retrieval recovery, labeled evaluation fixtures and phase documentation.
+
+Phase 3 completed (2026-11-27): finished the remaining recovery/evaluation work as
+one milestone rather than adding further delivery subdivisions. Added a labeled
+three-document/three-query English retrieval corpus, exercised through real cached
+MiniLM inference, extraction/indexing and pgvector. Top-1 accuracy and recall@3 both
+passed at 3/3, with threshold checks. This tiny engineering/gardening corpus measures
+ranking only and does not establish broad semantic quality or factual support.
+
+Added a combined follow-up/restart acceptance check: complete a document-backed
+report, record its turn, simulate rejection in the harness, and submit the next
+question on the same thread. Crash after durable knowledge collection, index a new
+document revision and supersede the approved preference, then reclaim the expired
+lease through a fresh database client. Recovery preserves the original collection,
+old exact document citations and frozen memory/history; it does not duplicate the
+planner reservation or conversation turn. Report resolution is simulated explicitly
+because the interactive approval/rejection workflow remains Phase 4 work.
+
+Fixed continuity snapshots to retain the actual prior report status at submission,
+so a rejected historical draft is not mislabeled as merely unreviewed. Updated the
+README and knowledge validation documentation with the completed phase boundary,
+reproducible checks and explicit evaluation limits. No dependencies or migration
+were added. Next development should focus on the usable human review/approved-action
+workflow in Phase 4, without introducing additional Phase 3 stages.
+
+Final Phase 3 validation: all 348 tests passed with the disposable PostgreSQL and
+verified local model-cache options (232 non-database and 116 integration tests).
+Ruff, formatting, strict mypy and whitespace checks passed. No live Gemini,
+external research requests or model downloads were made. Changes remain available
+for review/commit; this completes Phase 3 rather than starting another substage.

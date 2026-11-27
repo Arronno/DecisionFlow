@@ -344,42 +344,34 @@ async def test_multiple_chunk_citations_and_long_document_snapshot(database):
 
 @pytest.mark.embeddings
 async def test_real_minilm_ranks_labeled_english_corpus(database, request):
+    import json
     from pathlib import Path
 
     from decisionflow.knowledge.embedding_model import LocalEmbedder
 
+    corpus = json.loads(
+        (Path(__file__).resolve().parents[1] / "fixtures" / "knowledge_retrieval.json").read_text()
+    )
     backend = LocalEmbedder(Path(request.config.getoption("embedding_cache")))
-    leases, _ = await indexed(
-        database,
-        embedder=backend,
-        text=(
-            "Workers claim queued jobs using expiring leases. Heartbeats renew ownership. "
-            "Lease tokens reject stale workers after a crash."
-        ),
-    )
-    await indexed(
-        database,
-        project=leases.project_id,
-        key="embeddings",
-        embedder=backend,
-        text=(
-            "Document embeddings are normalized 384 dimensional vectors. "
-            "Token windows preserve offsets into immutable snapshots."
-        ),
-    )
-    await indexed(
-        database,
-        project=leases.project_id,
-        key="gardening",
-        embedder=backend,
-        text="Tomato plants need sunlight, water and fertile soil to produce healthy fruit.",
-    )
+    project = await create_project(database, "Labeled retrieval", "")
+    identities = {}
+    for key, text in corpus["documents"].items():
+        document, _ = await indexed(
+            database, project=project.id, key=key, embedder=backend, text=text
+        )
+        identities[key] = document.id
     service = RetrievalService(database, embedder=backend)
-    hits = await service.search(
-        leases.project_id, "How do worker heartbeats renew leases and reject stale ownership?"
-    )
-    assert hits and hits[0].document_id == leases.id
-    assert hits[0].score >= database.settings.knowledge_min_score
+    # Explicit tiny-corpus top-1/recall@3 gates; not a general semantic quality claim.
+    top_one = 0
+    recall_three = 0
+    for query in corpus["queries"]:
+        hits = await service.search(project.id, query["text"], top_k=3)
+        expected = identities[query["relevant"]]
+        top_one += bool(hits and hits[0].document_id == expected)
+        recall_three += expected in {hit.document_id for hit in hits}
+        assert all(hit.score >= database.settings.knowledge_min_score for hit in hits)
+    assert top_one == len(corpus["queries"])
+    assert recall_three == len(corpus["queries"])
 
 
 async def test_document_citation_blocks_lossy_downgrade(database):
@@ -450,3 +442,127 @@ async def test_pdf_citations_keep_page_and_exact_snapshot_location(database):
     assert batch.evidence[0].excerpt == "Worker lease policy"
     snapshots = await tools.snapshots((batch.references[0].id,))
     assert snapshots[batch.references[0].id] == "Worker lease policy"
+
+
+async def test_follow_up_recovers_pinned_citations_and_context_after_collection_crash(
+    database, monkeypatch
+):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from decisionflow.persistence.models import ConversationTurn, Run
+    from decisionflow.services.memory import DecisionInput, MemoryInput, decide, propose
+    from decisionflow.workflow.mock import MockResearchRoles
+
+    database.settings = database.settings.model_copy(
+        update={"llm_max_input_tokens_per_run": 100000}
+    )
+    document, _ = await indexed(database)
+    project = document.project_id
+    memory = await propose(
+        database,
+        project,
+        MemoryInput(id=uuid4(), kind="preference", content="Prefer local PostgreSQL"),
+    )
+    approval = DecisionInput(decision="approved", actor="test-operator", reason="Reviewed")
+    await decide(database, project, memory.id, approval)
+    queue = Queue(database)
+    first = await submit(
+        database, project, "Synthetic first question", "first", workflow="research"
+    )
+    first_claim = await queue.claim("first-worker")
+    assert first_claim
+    await process_claim(queue, first_claim, lambda c: execute(database, c, embedder=FakeEmbedder()))
+    assert (await read(database, project, first.id))["status"] == "awaiting_review"
+    # Phase 4 owns report resolution. Simulate rejection to permit the next turn;
+    # this test does not introduce a review API or approve the prior draft.
+    async with database.sessions.begin() as session:
+        await session.execute(update(Run).where(Run.id == first.id).values(status="rejected"))
+    follow = await submit(
+        database,
+        project,
+        "Synthetic follow-up question",
+        "follow",
+        first.thread_id,
+        workflow="research",
+    )
+    follow_claim = await queue.claim("interrupted-worker")
+    assert follow_claim
+    original = PersistedResearchTools.collect
+    interrupted = False
+
+    async def crash_after_collection(self, requests, *, research_round):
+        nonlocal interrupted
+        batch = await original(self, requests, research_round=research_round)
+        if any(r.tool == "retrieve_knowledge" for r in requests) and not interrupted:
+            interrupted = True
+            raise RuntimeError("Synthetic crash after durable knowledge collection")
+        return batch
+
+    class InspectContext(MockResearchRoles):
+        async def invoke(self, role, context, *, repair=False):
+            continuity = context["continuity"]
+            assert continuity["memories"][0]["id"] == str(memory.id)
+            assert continuity["recent_turns"][0]["run_id"] == str(first.id)
+            assert continuity["recent_turns"][0]["review_status"] == "rejected"
+            return await super().invoke(role, context, repair=repair)
+
+    roles = InspectContext()
+    monkeypatch.setattr(PersistedResearchTools, "collect", crash_after_collection)
+    with pytest.raises(RuntimeError, match="durable knowledge collection"):
+        await execute(database, follow_claim, roles=roles, embedder=FakeEmbedder())
+    async with database.sessions() as session:
+        collection = await session.scalar(
+            select(KnowledgeCollection).where(KnowledgeCollection.run_id == follow.id)
+        )
+        pinned = collection.payload
+        assert await session.scalar(select(func.count()).select_from(ConversationTurn)) == 1
+    replacement_doc, _ = await indexed(
+        database,
+        project=project,
+        key="replacement",
+        text="New document revision",
+        previous=document.id,
+    )
+    replacement_memory = await propose(
+        database,
+        project,
+        MemoryInput(
+            id=uuid4(), kind="preference", content="Prefer SQLite", supersedes_id=memory.id
+        ),
+    )
+    await decide(database, project, replacement_memory.id, approval)
+    async with database.sessions.begin() as session:
+        await session.execute(
+            update(Job)
+            .where(Job.id == follow_claim.id)
+            .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
+        )
+    monkeypatch.setattr(PersistedResearchTools, "collect", original)
+    from decisionflow.persistence.database import Database
+
+    restarted = Database(database.settings)
+    try:
+        replacement_claim = await Queue(restarted).claim("replacement-worker", follow_claim.id)
+        assert replacement_claim and replacement_claim.token != follow_claim.token
+        await process_claim(
+            Queue(restarted),
+            replacement_claim,
+            lambda c: execute(restarted, c, roles=roles, embedder=FakeEmbedder()),
+        )
+    finally:
+        await restarted.close()
+    result = await read(database, project, follow.id)
+    assert result["status"] == "awaiting_review", result["stop_reason"]
+    report = result["result"]["report"]
+    document_ids = {r["document_id"] for r in report["references"] if r["document_id"]}
+    assert str(document.id) in document_ids
+    assert str(replacement_doc.id) not in document_ids
+    assert len(result["usage"]) == 4
+    async with database.sessions() as session:
+        collection = await session.scalar(
+            select(KnowledgeCollection).where(KnowledgeCollection.run_id == follow.id)
+        )
+        assert collection.payload == pinned
+        assert await session.scalar(select(func.count()).select_from(ConversationTurn)) == 2

@@ -14,8 +14,9 @@ async def snapshot(
     session: AsyncSession, project_id: UUID, thread_id: UUID, question: str
 ) -> dict[str, object]:
     turns = (
-        await session.scalars(
-            select(ConversationTurn)
+        await session.execute(
+            select(ConversationTurn, Run.status)
+            .join(Run, Run.id == ConversationTurn.run_id)
             .where(
                 ConversationTurn.project_id == project_id,
                 ConversationTurn.thread_id == thread_id,
@@ -41,9 +42,9 @@ async def snapshot(
                 "sequence": t.sequence,
                 "user": t.user_text,
                 "assistant": t.assistant_text,
-                "review_status": "unreviewed_historical_draft",
+                "review_status": review_status,
             }
-            for t in reversed(turns)
+            for t, review_status in reversed(turns)
         ],
         "summary": {
             "id": str(summary.id),
