@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from decisionflow.api.app import create_app
 from decisionflow.persistence.checkpoints import checkpoint_saver, initialize_checkpoints
-from decisionflow.persistence.database import Database
+from decisionflow.persistence.database import SCHEMA_REVISION, Database
 from decisionflow.persistence.models import Base, Job, LLMAttempt, Project, QuotaWindow, Run
 from decisionflow.persistence.queue import DeduplicationConflict, Queue
 from decisionflow.services.projects import create_project, create_thread
@@ -115,7 +115,8 @@ async def test_checkpoint_readback_and_readiness(database: Database) -> None:
     finally:
         async with database.engine.begin() as connection:
             await connection.execute(
-                text("UPDATE alembic_version SET version_num='0008_memory_context'")
+                text("UPDATE alembic_version SET version_num=:revision"),
+                {"revision": SCHEMA_REVISION},
             )
     latest = len(AsyncPostgresSaver.MIGRATIONS) - 1
     async with database.engine.begin() as connection:
@@ -458,7 +459,7 @@ async def test_killed_process_claim_is_recoverable(database: Database) -> None:
     code = """
 import asyncio
 from decisionflow.config import Settings
-from decisionflow.persistence.database import Database
+from decisionflow.persistence.database import SCHEMA_REVISION, Database
 from decisionflow.persistence.queue import Queue
 async def main():
     database = Database(Settings())

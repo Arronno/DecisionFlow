@@ -23,12 +23,13 @@ from decisionflow.llm.adapters import ProviderFailure, Result
 from decisionflow.llm.gate import Gate, Halt, owned, remaining, stop
 from decisionflow.persistence.checkpoints import checkpoint_saver
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import LLMAttempt
+from decisionflow.persistence.models import LLMAttempt, ReportReview
 from decisionflow.persistence.queue import Claim
 from decisionflow.research.fetch import FetchPolicy, SafeFetcher, Snapshot
 from decisionflow.research.tools import PersistedResearchTools
 from decisionflow.services.context import ContextOverflow, assemble
 from decisionflow.services.conversation import record
+from decisionflow.services.reviews import REPORT_REVISION
 from decisionflow.services.runs import event
 from decisionflow.workflow.contracts import (
     EvidenceBatch,
@@ -275,6 +276,43 @@ def research_settings(current: Settings, frozen: Mapping[str, Any]) -> Settings:
     return Settings.model_validate({**current.model_dump(), **policy})
 
 
+async def execute_review(database: Database, claim: Claim) -> None:
+    """Resolve a persisted review without model calls or active research time."""
+    async with database.sessions.begin() as session:
+        run, _ = await owned(session, claim)
+        review = await session.scalar(
+            select(ReportReview).where(
+                ReportReview.run_id == run.id,
+                ReportReview.project_id == run.project_id,
+            )
+        )
+        if run.status != "queued":
+            return
+        if review is None:
+            raise ValueError("Missing persisted review")
+        if review.revision != REPORT_REVISION:
+            raise ValueError("Unsupported report revision")
+        report = DecisionBrief.model_validate(run.result["report"])
+        scope = ExecutionScope(project_id=run.project_id, thread_id=run.thread_id, run_id=run.id)
+        question = run.question
+        limits = WorkflowLimits.model_validate(run.effective_config["limits"])
+    async with checkpoint_saver(database.settings) as raw:
+        workflow = ResearchWorkflow(
+            scope,
+            question,
+            MockResearchRoles(),
+            MockResearchTools(),
+            checkpointer=FencedSaver(raw, database, claim),
+            limits=limits,
+            interrupt_for_review=True,
+        )
+        status = await workflow.resolve_review(review.decision, report)
+    async with database.sessions.begin() as session:
+        run, _ = await owned(session, claim)
+        run.status = status
+        event(run, session, status, {"review_id": str(review.id), "revision": review.revision})
+
+
 async def execute(
     database: Database,
     claim: Claim,
@@ -283,6 +321,9 @@ async def execute(
     tools: ResearchTools | None = None,
     embedder: Embedder | None = None,
 ) -> None:
+    if claim.kind == "review":
+        await execute_review(database, claim)
+        return
     async with database.sessions.begin() as session:
         run, now = await owned(session, claim)
         if run.status not in ("queued", "running"):
@@ -376,6 +417,7 @@ async def execute(
                 clock=clock,
                 usage_reader=durable.usage,
                 execution_guard=guard,
+                interrupt_for_review=True,
             )
             previous = await workflow.graph.aget_state(workflow.config)
             async with asyncio.timeout(available):

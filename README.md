@@ -37,16 +37,16 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 3 complete — document ingestion, local retrieval, exact citations,
-operator-approved memory, and bounded conversation context are connected and tested
-through worker restart recovery. The next milestone is interactive human review
-and approved actions through MCP (Phase 4).
+**Status:** Phase 4 is underway. Operators can approve or reject research reports
+through the API. Reviews resume the worker's durable checkpoint and retain an
+audit record. Earlier milestones delivered document ingestion, local retrieval,
+citations, operator-approved memory, and bounded conversation context.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
 The badges cover the full planned stack. The LangGraph workflow currently uses
 mock fixtures; document extraction and local indexes are available through the
-API, including project knowledge retrieval. Operator-approved memory is available; MCP and interactive report review arrive later. GitHub Codespaces is optional. Exact installed versions are in
+API, including project knowledge retrieval. Operator-approved memory and report review are available. MCP integration is planned. GitHub Codespaces is optional. Exact installed versions are in
 [uv.lock](uv.lock).
 
 ## Mock research workflow
@@ -65,9 +65,8 @@ The data and assessments are synthetic, and provider usage remains zero/unknown.
 
 The graph runs planner → parallel external/knowledge branches → evidence join →
 analysis → verification → bounded repair or synthesis → report validation.
-`awaiting_review` means the report is ready; human review interrupts arrive in
-Phase 4. Persisted research tools are
-available for graph injection; the demo deliberately keeps using fixture tools.
+`awaiting_review` means the report is ready. Human review interrupts are enabled in
+the database-backed worker. The standalone demo uses fixture tools and stops after validation.
 
 See [workflow details](docs/research-workflow.md) for the graph, limits, checkpoint
 recovery, and how this differs from the existing durable model diagnostic.
@@ -360,8 +359,28 @@ curl -X POST http://127.0.0.1:8000/api/v1/research/runs \
 Use the returned run UUID to read `/api/v1/research/runs/{run_id}?project_id={project_id}`
 and `/api/v1/research/runs/{run_id}/report?project_id={project_id}` with the same
 Authorization header. A pending report returns 409; unknown or wrong-project runs
-return 404. Ready runs stop at `awaiting_review`, without approval or external writes.
-The existing `/api/v1/runs` endpoints remain diagnostic-compatible.
+return 404. The report response includes the `Report-Revision` header. The
+existing `/api/v1/runs` endpoints remain diagnostic-compatible.
+
+Apply `uv run --locked alembic upgrade head` to install migration
+`0009_report_reviews` before running the updated API and worker. Then submit
+an operator decision while the run is `awaiting_review`:
+
+```bash
+curl -X POST "$API_URL/api/v1/research/runs/$RUN_ID/review?project_id=$PROJECT_ID" \
+  -H "Authorization: Bearer $OPERATOR_API_TOKEN" \
+  -H 'Idempotency-Key: review-example-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"revision":1,"decision":"approve","feedback":"Reviewed the report"}'
+```
+
+Use `approve` or `reject`. The API returns 202 and queues the decision for the
+worker. Poll the run for `approved` or `rejected`, and read the accepted review
+at `/api/v1/research/runs/{run_id}/reviews?project_id={project_id}`. An identical
+submission with the same key returns the original review. A stale revision or a
+competing decision returns 409. Approval makes the report eligible as provenance
+for a separately approved memory candidate. Revision requests and draft-ticket
+materialization remain upcoming Phase 4 work.
 
 See [durable execution](docs/research-workflow.md#durable-worker-and-api) for recovery,
 quota resume, budget accounting, and the distinction between mock and live research.
@@ -760,8 +779,7 @@ candidate/decision returns 409. `actor` records the operator's supplied label, n
 a separately authenticated user identity. Pending/rejected entries never enter
 memory selection. Preferences come directly from the operator. Other supported
 kinds (`decision`, `research_summary`, `recommendation`) require `source_run_id`
-and cannot be approved until that report itself is approved. The report approval
-workflow arrives in Phase 4; this stage provides no shortcut around it.
+and require an approved source report before an operator can approve the candidate.
 
 To change a preference, create a candidate with `supersedes_id` pointing to the
 active memory, then approve it. The old version remains immutable and stops being
@@ -779,8 +797,8 @@ records its user question and assistant executive summary, linked to the canonic
 report by run ID. Follow-up context records the prior report’s review status at
 submission, so rejected drafts remain explicitly labeled. This is conversation continuity, not approval of its contents.
 Failed/incomplete runs do not produce a conversation turn. A thread's active run
-must be resolved before another run can use that thread; report resolution remains
-Phase 4 functionality.
+must be resolved before another run can use that thread. Approving or rejecting
+the report releases the thread once the worker applies the decision.
 
 After six completed turns, deterministic local compression creates an immutable
 summary version covering all but the latest four. It quotes whole user/assistant

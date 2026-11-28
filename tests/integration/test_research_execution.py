@@ -279,3 +279,108 @@ async def test_rejected_response_retains_reported_usage_and_enforces_budget(data
     assert len(result["usage"]) == 1
     assert result["usage"][0]["actual_input_tokens"] == 100001
     assert result["usage"][0]["outcome"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("decision", "final", "legacy"),
+    [("approve", "approved", False), ("reject", "rejected", False), ("approve", "approved", True)],
+)
+async def test_report_review_api_and_checkpoint_recovery(
+    database, monkeypatch, decision, final, legacy
+):
+    from decisionflow.workflow.graph import ResearchWorkflow
+
+    run, claim = await claimed(database)
+
+    def legacy_workflow(*args, **kwargs):
+        return ResearchWorkflow(*args, **{**kwargs, "interrupt_for_review": False})
+
+    with monkeypatch.context() as patch:
+        if legacy:
+            patch.setattr("decisionflow.workflow.execution.ResearchWorkflow", legacy_workflow)
+        await execute(database, claim)
+    before = await read(database, run.project_id, run.id)
+    assert before["status"] == "awaiting_review"
+
+    app = create_app(database.settings.model_copy(update={"operator_api_token": SecretStr("test")}))
+    headers = {"Authorization": "Bearer test", "Idempotency-Key": "review-one"}
+    path = f"/api/v1/research/runs/{run.id}"
+    params = {"project_id": str(run.project_id)}
+    payload = {"revision": 1, "decision": decision, "feedback": "Operator review"}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
+    ):
+        report = await client.get(path + "/report", params=params, headers=headers)
+        assert report.headers["Report-Revision"] == "1"
+        assert (await client.post(path + "/review", params=params, json=payload)).status_code == 401
+        for scope, revision, code in (
+            ({"project_id": str(uuid4())}, 1, 404),
+            (params, 2, 409),
+        ):
+            response = await client.post(
+                path + "/review",
+                params=scope,
+                headers=headers,
+                json={**payload, "revision": revision},
+            )
+            assert response.status_code == code
+        first, replay = await asyncio.gather(
+            *(
+                client.post(path + "/review", params=params, headers=headers, json=payload)
+                for _ in range(2)
+            )
+        )
+        assert first.status_code == replay.status_code == 202
+        assert first.json() == replay.json()
+        duplicate = await client.post(
+            path + "/review",
+            params=params,
+            headers={**headers, "Idempotency-Key": "review-two"},
+            json=payload,
+        )
+        assert duplicate.status_code == 409
+        changed = await client.post(
+            path + "/review",
+            params=params,
+            headers=headers,
+            json={**payload, "feedback": "Changed"},
+        )
+        assert changed.status_code == 409
+        assert not await Queue(database).finish(claim)
+
+        review_claim = await Queue(database).claim("review-worker")
+        assert review_claim and review_claim.kind == "review"
+        original = ResearchWorkflow.resolve_review
+
+        async def crash_after_checkpoint(self, *args):
+            snapshot = await self.graph.aget_state(self.config)
+            assert snapshot.next == (() if legacy else ("review",))
+            assert bool(snapshot.interrupts) != legacy
+            await original(self, *args)
+            raise RuntimeError("Review checkpoint saved before worker crash")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ResearchWorkflow, "resolve_review", crash_after_checkpoint)
+            with pytest.raises(RuntimeError, match="worker crash"):
+                await execute(database, review_claim)
+        async with database.sessions.begin() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.id == review_claim.id)
+                .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
+            )
+        await serve(database.settings, asyncio.Event(), once=True)
+        after = await read(database, run.project_id, run.id)
+        assert after["status"] == final
+        assert after["usage"] == before["usage"]
+        assert sum(item["type"] == final for item in after["events"]) == 1
+        assert (await client.get(path + "/report", params=params, headers=headers)).json() == (
+            report.json()
+        )
+        history = await client.get(path + "/reviews", params=params, headers=headers)
+        assert history.json() == [first.json()]
+        replay_after = await client.post(
+            path + "/review", params=params, headers=headers, json=payload
+        )
+        assert replay_after.json() == first.json()

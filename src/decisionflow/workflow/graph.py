@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 from pydantic import TypeAdapter, ValidationError
 
@@ -60,6 +61,7 @@ class ResearchWorkflow:
         cancel: asyncio.Event | None = None,
         usage_reader: Callable[[], Awaitable[UsageSummary]] | None = None,
         execution_guard: Callable[[], Awaitable[None]] | None = None,
+        interrupt_for_review: bool = False,
     ) -> None:
         self.usage_reader = usage_reader
         self.execution_guard = execution_guard
@@ -115,7 +117,16 @@ class ResearchWorkflow:
         builder.add_conditional_edges(
             "synthesis", self.continue_to_validation, {"validate": "validate_report", "end": END}
         )
-        builder.add_edge("validate_report", END)
+        if interrupt_for_review:
+            builder.add_node("review", self.review)
+            builder.add_conditional_edges(
+                "validate_report",
+                lambda state: "review" if state.get("status") == "awaiting_review" else "end",
+                {"review": "review", "end": END},
+            )
+            builder.add_edge("review", END)
+        else:
+            builder.add_edge("validate_report", END)
         self.graph = builder.compile(checkpointer=checkpointer, name="research-v1")
 
     def checked(self, state: object) -> dict[str, Any]:
@@ -177,7 +188,34 @@ class ResearchWorkflow:
             result = await self.graph.ainvoke(
                 cast(ResearchState, initial), self.config, durability="sync"
             )
+            # LangGraph v1 puts interrupt metadata alongside the state channels.
+            result.pop("__interrupt__", None)
             return self.checked(result)
+
+    async def resolve_review(self, decision: str, report: DecisionBrief) -> str:
+        with tracing_context(enabled=False):
+            snapshot = await self.graph.aget_state(self.config)
+            data = self.checked(snapshot.values)
+            if data.get("report") != report.model_dump(mode="json"):
+                raise ValueError("Review report does not match checkpoint")
+            expected = {"approve": "approved", "reject": "rejected"}[decision]
+            if snapshot.next == ("review",) and data["status"] == "awaiting_review":
+                result = await self.graph.ainvoke(
+                    Command(resume=decision), self.config, durability="sync"
+                )
+                data = self.checked(result)
+            elif not snapshot.next and data["status"] == "awaiting_review":
+                # Phase 3 checkpoints ended immediately after report validation.
+                await self.graph.aupdate_state(self.config, {"status": expected}, as_node="review")
+                return expected
+            if data["status"] != expected:
+                raise ValueError("Checkpoint does not match persisted review")
+            return expected
+
+    async def review(self, state: ResearchState) -> dict[str, Any]:
+        self.checked(state)
+        decision = interrupt({"kind": "report_review"})
+        return {"status": {"approve": "approved", "reject": "rejected"}[decision]}
 
     async def prepare(self, state: ResearchState) -> dict[str, Any]:
         self.checked(state)

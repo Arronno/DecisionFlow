@@ -88,6 +88,22 @@ class Run(Identity, Base):
     )
 
 
+class ReportReview(Identity, Base):
+    __tablename__ = "report_reviews"
+    project_id: Mapped[UUID]
+    run_id: Mapped[UUID]
+    revision: Mapped[int] = mapped_column(Integer)
+    decision: Mapped[str] = mapped_column(String(10))
+    feedback: Mapped[str] = mapped_column(String(1000))
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        UniqueConstraint("run_id", name="one_report_review_per_run"),
+        CheckConstraint("revision > 0", name="report_review_revision"),
+        CheckConstraint("decision IN ('approve','reject')", name="report_review_decision"),
+    )
+
+
 class Job(Identity, Base):
     __tablename__ = "jobs"
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
@@ -125,7 +141,9 @@ class Job(Identity, Base):
             name="job_index_kind",
         ),
         UniqueConstraint("project_id", "dedup_key", name="job_dedup"),
-        CheckConstraint("kind IN ('diagnostic','run','ingestion','indexing')", name="job_kind"),
+        CheckConstraint(
+            "kind IN ('diagnostic','run','ingestion','indexing','review')", name="job_kind"
+        ),
         CheckConstraint("status IN ('queued','running','succeeded','failed')", name="job_status"),
         CheckConstraint("attempts >= 0 AND max_attempts BETWEEN 1 AND 10", name="job_attempts"),
         CheckConstraint(

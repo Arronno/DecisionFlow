@@ -80,7 +80,7 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                     "attempt": claim.attempt,
                 }
                 logger.info("job_claimed", extra=metadata)
-                if claim.kind not in ("diagnostic", "run", "ingestion", "indexing"):
+                if claim.kind not in ("diagnostic", "run", "ingestion", "indexing", "review"):
                     await queue.finish(claim, "unsupported_job", delay_seconds=60)
                     logger.warning("job_handler_unavailable", extra=metadata)
                 else:
@@ -96,13 +96,13 @@ async def serve(settings: Settings, stop: asyncio.Event, once: bool = False) -> 
                             await execute_ingestion(database, claim)
 
                         task = asyncio.create_task(process_claim(queue, claim, ingestion_handler))
-                    elif claim.kind == "run":
+                    elif claim.kind in ("run", "review"):
 
                         async def model_handler(claim: Claim) -> None:
                             async with database.sessions.begin() as session:
                                 run, _ = await owned(session, claim)
                                 research = run.effective_config.get("workflow") == "research"
-                            if research:
+                            if claim.kind == "review" or research:
                                 await execute_research(database, claim, embedder=embedder)
                             else:
                                 await execute_diagnostic(database, claim)

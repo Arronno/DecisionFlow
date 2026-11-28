@@ -84,7 +84,16 @@ class ResearchState(TypedDict, total=False):
     report: DecisionBrief
     budget_snapshot: UsageSummary
     research_round: Literal[0, 1, 2, 3]
-    status: Literal["queued", "running", "paused_quota", "awaiting_review", "failed", "cancelled"]
+    status: Literal[
+        "queued",
+        "running",
+        "paused_quota",
+        "awaiting_review",
+        "approved",
+        "rejected",
+        "failed",
+        "cancelled",
+    ]
     stop_reason: Annotated[str, StringConstraints(min_length=1, max_length=100)]
 
 

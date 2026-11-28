@@ -1179,3 +1179,28 @@ verified local model-cache options (232 non-database and 116 integration tests).
 Ruff, formatting, strict mypy and whitespace checks passed. No live Gemini,
 external research requests or model downloads were made. Changes remain available
 for review/commit; this completes Phase 3 rather than starting another substage.
+
+## Phase 4 delivery progress
+
+The first increment adds operator approval and rejection. Production research
+runs checkpoint a LangGraph interrupt after validating and persisting the report.
+They release the worker while awaiting review. The API returns the report
+revision and accepts one revision-bound decision and optional feedback. It
+commits the immutable review, queue job and audit event together. Exact
+idempotency replays return the accepted decision, while stale revisions and
+competing decisions return 409.
+
+The review job matches the checkpoint report against the persisted brief and
+resumes the same graph. It can recover after the graph saves its decision and
+before the worker updates the run status. Earlier Phase 3 drafts with completed
+validation checkpoints can also be reviewed. Resolution uses no model calls.
+Approved reports can serve as provenance for separately approved memory candidates.
+
+The remaining Phase 4 work includes report revision requests, MCP stdio routing,
+and approved local ticket creation.
+
+Validation: 348 tests passed against disposable PostgreSQL with pgvector. Three
+cached-model tests were skipped because no verified embedding cache was supplied.
+The review tests cover both decisions, API authorization and scope, stale
+revisions, concurrent idempotency, and worker recovery for interrupted and legacy
+checkpoints. Ruff, formatting, strict mypy and whitespace checks passed.

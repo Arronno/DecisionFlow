@@ -1,4 +1,4 @@
-# Research workflow — Phase 2
+# Research workflow
 
 The graph supports injected synthetic or Gemini roles and persisted source tools.
 The standalone demo remains entirely synthetic and offline. Phase 2, Stage 4 connects the
@@ -21,7 +21,9 @@ flowchart TD
     Repair --> Knowledge
     Route -->|no| Synthesis
     Synthesis --> Validate[Validate report and stored excerpts]
-    Validate --> Ready[Report ready for future human review]
+    Validate --> Ready[Pause for operator review]
+    Ready -->|approve| Approved
+    Ready -->|reject| Rejected
 ```
 
 Planner, analysis, verification, and synthesis are separate adapter calls.
@@ -62,7 +64,8 @@ The PostgreSQL integration test rebuilds the graph with fresh checkpointer
 connections and resumes a failed parallel branch without rerunning its successful
 sibling or planner. Production callers can pass the existing `checkpoint_saver`
 context. Phase 2, Stage 4 adds queue lease fencing and durable provider reservations.
-The final report-ready state is a graph endpoint, not a human-review interrupt.
+The worker enables a LangGraph interrupt after validation. The standalone demo
+ends at the report-ready state.
 
 The standalone mock role-call counters describe completed graph node updates,
 not physical attempts. Production worker execution uses a separate durable ledger
@@ -82,12 +85,20 @@ token; project IDs scope lookups within this single-operator deployment.
 
 `GET /api/v1/research/runs/{id}?project_id={uuid}` returns status, ordered events
 and durable usage, omitting internal role response caches. The `/report` suffix
-returns a validated `DecisionBrief` once the run is `awaiting_review`; pending or
-failed reports return 409, and mismatched project/run lookups return 404. The brief
-is persisted in the run result and remains draft material; approval, ticket writes
-and actual human-review interrupts arrive in Phase 4. No new migration was needed
-for Phase 2, Stage 4: it used existing run/result/attempt and source tables.
-Phase 3 document retrieval requires migration `0007_knowledge_retrieval`.
+returns a validated `DecisionBrief` with its `Report-Revision` header once the
+brief is persisted. Missing reports return 409 and mismatched project/run lookups
+return 404.
+
+`POST /api/v1/research/runs/{id}/review?project_id={uuid}` accepts revision 1, an
+`approve` or `reject` decision and optional feedback. It requires an
+`Idempotency-Key` header and commits the review, queue job and event together.
+`GET /api/v1/research/runs/{id}/reviews?project_id={uuid}` returns the accepted
+review. The worker resumes the same checkpoint and verifies its report matches
+the persisted brief. If it crashes after saving the checkpoint, the next claim
+applies the checkpointed decision to the run. Review jobs consume no inference
+budget, and time spent awaiting an operator does not reduce the research deadline.
+Pre-upgrade drafts with a completed validation checkpoint can also be reviewed.
+Migration `0009_report_reviews` adds the immutable review record.
 
 The worker dispatches by the run's frozen workflow identity. Research runs compile
 the graph with PostgreSQL checkpoints under a project/thread/run key. Checkpoint
@@ -224,8 +235,8 @@ Phase 2 is complete against these synthetic acceptance criteria. Phase 3, Stage 
 now connects project-scoped document retrieval and citations;
 Phase 3, Stage 5 adds explicit operator memory decisions, frozen continuity,
 versioned extractive summaries and prompt budgeting (see the README).
-MCP routing, actual human-review interrupts, report approval and ticket/report-memory promotion
-remain Phase 4. Broader operational hardening remains Phase 5. A real-key Gemini
+Phase 4 adds checkpointed report approval and rejection. MCP routing, revision
+requests and ticket materialization are upcoming Phase 4 work. Broader operational hardening remains Phase 5. A real-key Gemini
 smoke and real semantic-quality evaluation have not been performed; all current
 model adapter tests use in-memory HTTP responses.
 
