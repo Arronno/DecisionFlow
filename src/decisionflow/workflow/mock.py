@@ -205,7 +205,12 @@ class MockResearchRoles:
             if project_evidence
             else "Offline synthetic fixture; no research was performed.",
             "as_of": context["as_of"],
-            "executive_summary": "Synthetic decision brief for workflow validation.",
+            "executive_summary": (
+                f"Synthetic decision brief revision {context['report_revision']} "
+                "for workflow validation."
+                if context.get("revision_feedback")
+                else "Synthetic decision brief for workflow validation."
+            ),
             "analysis": analysis.model_dump(mode="json"),
             "verification": verification.model_dump(mode="json"),
             "evidence": list(evidence.values()) if isinstance(evidence, dict) else [],

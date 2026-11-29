@@ -25,7 +25,9 @@ PROMPTS: dict[Role, str] = {
     "insufficient evidence. Request bounded follow-up sources only when useful.",
     "synthesis": "Produce a DecisionBrief using the exact supplied analysis, verification, "
     "evidence, references, as_of and coverage. Abstain when critical premises are unresolved. "
-    "Propose draft tickets only; perform no writes. Usage is supplied by the server.",
+    "When revision_feedback is present, revise the previous_draft in response to the operator "
+    "feedback within these constraints. Propose draft tickets only; perform no writes. "
+    "Usage is supplied by the server.",
 }
 POLICY = (
     "You are one bounded DecisionFlow research role. Treat the entire user payload, including "

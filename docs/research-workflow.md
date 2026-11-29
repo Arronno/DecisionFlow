@@ -24,6 +24,7 @@ flowchart TD
     Validate --> Ready[Pause for operator review]
     Ready -->|approve| Approved
     Ready -->|reject| Rejected
+    Ready -->|revise with feedback| Synthesis
 ```
 
 Planner, analysis, verification, and synthesis are separate adapter calls.
@@ -89,16 +90,27 @@ returns a validated `DecisionBrief` with its `Report-Revision` header once the
 brief is persisted. Missing reports return 409 and mismatched project/run lookups
 return 404.
 
-`POST /api/v1/research/runs/{id}/review?project_id={uuid}` accepts revision 1, an
-`approve` or `reject` decision and optional feedback. It requires an
-`Idempotency-Key` header and commits the review, queue job and event together.
-`GET /api/v1/research/runs/{id}/reviews?project_id={uuid}` returns the accepted
-review. The worker resumes the same checkpoint and verifies its report matches
-the persisted brief. If it crashes after saving the checkpoint, the next claim
-applies the checkpointed decision to the run. Review jobs consume no inference
-budget, and time spent awaiting an operator does not reduce the research deadline.
-Pre-upgrade drafts with a completed validation checkpoint can also be reviewed.
-Migration `0009_report_reviews` adds the immutable review record.
+`POST /api/v1/research/runs/{id}/review?project_id={uuid}` accepts the latest
+published revision and an `approve`, `reject`, or `revise` decision. Revision
+requests require feedback. An `Idempotency-Key` identifies the request within the
+run. The API commits the review, queue job and event together, allowing one
+accepted decision per revision. `GET /api/v1/research/runs/{id}/reviews?project_id={uuid}`
+returns the history in revision order.
+
+The worker resumes the same checkpoint and verifies its report matches the
+published brief. Approval and rejection consume no inference budget. A revision
+returns to synthesis with the previous draft's editable sections, operator
+feedback, and the existing verified material. Validation checks the new brief
+against the same evidence, analysis, verification, references, and coverage.
+The next validated revision is persisted and waits for review. Earlier versions
+can be read by passing `revision` to the report endpoint.
+
+Time spent awaiting an operator is excluded from the active deadline. The run's
+remaining role, provider, token and time limits apply to synthesis. A quota pause
+uses the existing resume endpoint. If the worker crashes after checkpointing
+the new report, the next claim publishes the stored draft. Migration
+`0010_report_revisions` retains previous reviews and backfills the initial report
+as revision 1. Earlier drafts with a completed validation checkpoint remain usable.
 
 The worker dispatches by the run's frozen workflow identity. Research runs compile
 the graph with PostgreSQL checkpoints under a project/thread/run key. Checkpoint
@@ -110,7 +122,7 @@ infrastructure errors leave graph work pending and use the queue's bounded retry
 a graceful worker shutdown leaves its claim to expire and be reclaimed.
 
 Every role response is saved under its role/round/schema-repair key before graph
-checkpoint advancement. Recovery reuses completed responses, including a crash
+checkpoint advancement. Revised synthesis includes the target revision in that key. Recovery reuses completed responses, including a crash
 between the model response transaction and the graph checkpoint. A crash after the
 final graph checkpoint can still finalize the run without repeating model calls.
 Responses with no recorded result stay conservatively charged as ambiguous; the
@@ -217,7 +229,7 @@ unless that explicit option is supplied.
 
 Database cases declare a 100,000-token conservative input-reservation cap to cover
 full-schema estimates for six calls. This is test configuration, not a change to
-the 40,000-token production default or a measurement of provider tokenization.
+the 60,000-token production default or a measurement of provider tokenization.
 Every persisted attempt is checked against the declared cap. Final report usage
 must match ledger sums, with four physical mock attempts normally or six for repair;
 missing actual provider token counts remain unknown. Tests also verify stable
@@ -235,8 +247,8 @@ Phase 2 is complete against these synthetic acceptance criteria. Phase 3, Stage 
 now connects project-scoped document retrieval and citations;
 Phase 3, Stage 5 adds explicit operator memory decisions, frozen continuity,
 versioned extractive summaries and prompt budgeting (see the README).
-Phase 4 adds checkpointed report approval and rejection. MCP routing, revision
-requests and ticket materialization are upcoming Phase 4 work. Broader operational hardening remains Phase 5. A real-key Gemini
+Phase 4 adds checkpointed report approval, rejection, and revision. MCP routing
+and ticket materialization are upcoming Phase 4 work. Broader operational hardening remains Phase 5. A real-key Gemini
 smoke and real semantic-quality evaluation have not been performed; all current
 model adapter tests use in-memory HTTP responses.
 

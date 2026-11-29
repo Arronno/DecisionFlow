@@ -10,7 +10,7 @@ from decisionflow.api.projects import database_for
 from decisionflow.api.runs import Key, RunInput
 from decisionflow.domain.research import DecisionBrief
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import ReportReview, Run
+from decisionflow.persistence.models import ReportReview, ReportRevision, Run
 from decisionflow.services import reviews, runs
 
 router = APIRouter(prefix="/api/v1/research/runs", tags=["research runs"])
@@ -54,7 +54,9 @@ async def status(run_id: UUID, project_id: UUID, request: Request) -> dict[str, 
     await research_run(database, project_id, run_id)
     result = await runs.read(database, project_id, run_id)
     # Internal role response cache is for recovery, not a public report contract.
-    result.pop("result")
+    internal = result.pop("result")
+    if "report" in internal:
+        result["report_revision"] = internal.get("report_revision", reviews.REPORT_REVISION)
     return result
 
 
@@ -66,13 +68,21 @@ async def report(
     response: Response,
     revision: int | None = None,
 ) -> DecisionBrief:
-    run = await research_run(database_for(request), project_id, run_id)
-    if revision is not None and revision != reviews.REPORT_REVISION:
-        raise HTTPException(404, "Research report revision not found")
-    if "report" not in run.result:
+    database = database_for(request)
+    await research_run(database, project_id, run_id)
+    query = select(ReportRevision).where(
+        ReportRevision.run_id == run_id, ReportRevision.project_id == project_id
+    )
+    if revision is not None:
+        query = query.where(ReportRevision.revision == revision)
+    async with database.sessions() as session:
+        stored = await session.scalar(query.order_by(ReportRevision.revision.desc()).limit(1))
+    if stored is None:
+        if revision is not None:
+            raise HTTPException(404, "Research report revision not found")
         raise HTTPException(409, "Research report is not ready")
-    response.headers["Report-Revision"] = str(reviews.REPORT_REVISION)
-    return DecisionBrief.model_validate(run.result["report"])
+    response.headers["Report-Revision"] = str(stored.revision)
+    return DecisionBrief.model_validate(stored.report)
 
 
 def review_data(review: ReportReview) -> dict[str, Any]:
@@ -103,12 +113,12 @@ async def review_history(run_id: UUID, project_id: UUID, request: Request) -> li
     database = database_for(request)
     await research_run(database, project_id, run_id)
     async with database.sessions() as session:
-        result = await session.scalar(
-            select(ReportReview).where(
-                ReportReview.run_id == run_id, ReportReview.project_id == project_id
-            )
+        result = await session.scalars(
+            select(ReportReview)
+            .where(ReportReview.run_id == run_id, ReportReview.project_id == project_id)
+            .order_by(ReportReview.revision)
         )
-    return [review_data(result)] if result is not None else []
+        return [review_data(item) for item in result]
 
 
 @router.post("/{run_id}/resume", status_code=202)

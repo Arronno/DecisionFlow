@@ -37,8 +37,8 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 4 is underway. Operators can approve or reject research reports
-through the API. Reviews resume the worker's durable checkpoint and retain an
+**Status:** Phase 4 is underway. Operators can approve, reject, or request revisions to
+research reports through the API. Reviews resume the worker's durable checkpoint and retain an
 audit record. Earlier milestones delivered document ingestion, local retrieval,
 citations, operator-approved memory, and bounded conversation context.
 Live Gemini access has not been tested against a real key. See the
@@ -358,12 +358,13 @@ curl -X POST http://127.0.0.1:8000/api/v1/research/runs \
 
 Use the returned run UUID to read `/api/v1/research/runs/{run_id}?project_id={project_id}`
 and `/api/v1/research/runs/{run_id}/report?project_id={project_id}` with the same
-Authorization header. A pending report returns 409; unknown or wrong-project runs
-return 404. The report response includes the `Report-Revision` header. The
-existing `/api/v1/runs` endpoints remain diagnostic-compatible.
+Authorization header. The latest published report includes the `Report-Revision`
+header. Add `&revision=1` to load an earlier draft. A run with no published
+report returns 409. Unknown revisions and wrong-project runs return 404.
+The existing `/api/v1/runs` endpoints remain diagnostic-compatible.
 
 Apply `uv run --locked alembic upgrade head` to install migration
-`0009_report_reviews` before running the updated API and worker. Then submit
+`0010_report_revisions` before running the updated API and worker. Then submit
 an operator decision while the run is `awaiting_review`:
 
 ```bash
@@ -374,13 +375,23 @@ curl -X POST "$API_URL/api/v1/research/runs/$RUN_ID/review?project_id=$PROJECT_I
   -d '{"revision":1,"decision":"approve","feedback":"Reviewed the report"}'
 ```
 
-Use `approve` or `reject`. The API returns 202 and queues the decision for the
-worker. Poll the run for `approved` or `rejected`, and read the accepted review
-at `/api/v1/research/runs/{run_id}/reviews?project_id={project_id}`. An identical
+Use `approve`, `reject`, or `revise` with the current report revision. A revision
+request requires nonblank feedback of up to 1,000 characters. The API returns
+202 and queues the decision. Poll for `approved`, `rejected`, or `awaiting_review`
+with a higher `report_revision`. The worker uses the existing verified
+evidence and remaining run budget to synthesize that draft. If the attempt
+fails or pauses, the latest published draft remains available.
+
+Read all accepted reviews at
+`/api/v1/research/runs/{run_id}/reviews?project_id={project_id}`. An identical
 submission with the same key returns the original review. A stale revision or a
-competing decision returns 409. Approval makes the report eligible as provenance
-for a separately approved memory candidate. Revision requests and draft-ticket
-materialization remain upcoming Phase 4 work.
+competing decision returns 409. Approval makes that revision eligible as
+provenance for a separately approved memory candidate.
+
+The default estimated-input allowance is 60,000 for new runs, up from 40,000,
+to fit an initial report and one revision in the standard mock workflow. Existing
+runs keep their frozen allowance. Larger reports or provider retries can exhaust
+the original allowance before a revision succeeds.
 
 See [durable execution](docs/research-workflow.md#durable-worker-and-api) for recovery,
 quota resume, budget accounting, and the distinction between mock and live research.
@@ -628,7 +639,7 @@ usage is stored separately from byte-based input estimates and output allowances
 Reported usage above the budget stops further dispatch. Estimates are not exact
 token counts or billing limits.
 
-Defaults allow 12 physical attempts per run, 40,000 estimated input tokens,
+Defaults allow 12 physical attempts per run, 60,000 estimated input tokens,
 30,000 reserved output tokens, 2,500 outputtokens per call, and up to two retries
 per step. Retries use exponential backoff plus jitter and provider retry hints.
 The 600-second active-work deadline includes retry waits and conservatively counts
@@ -779,7 +790,8 @@ candidate/decision returns 409. `actor` records the operator's supplied label, n
 a separately authenticated user identity. Pending/rejected entries never enter
 memory selection. Preferences come directly from the operator. Other supported
 kinds (`decision`, `research_summary`, `recommendation`) require `source_run_id`
-and require an approved source report before an operator can approve the candidate.
+and bind to the current published revision when proposed. An operator can approve
+the candidate once that exact report revision is approved.
 
 To change a preference, create a candidate with `supersedes_id` pointing to the
 active memory, then approve it. The old version remains immutable and stops being
@@ -793,10 +805,10 @@ marked as not freshly verified and never create evidence IDs.
 Research submission freezes selected memories, the latest summary, and up to four
 complete previous turns in the run's configuration. Later approvals or summaries
 do not change that run's context during retries. Finishing a report atomically
-records its user question and assistant executive summary, linked to the canonical
-report by run ID. Follow-up context records the prior report’s review status at
-submission, so rejected drafts remain explicitly labeled. This is conversation continuity, not approval of its contents.
-Failed/incomplete runs do not produce a conversation turn. A thread's active run
+records its user question and first executive summary, linked to the report by
+run ID. Follow-up context uses the latest published executive summary and records
+the prior run's review status at submission, so rejected drafts remain explicitly
+labeled. A run produces one raw conversation turn once it first publishes a draft. A thread's active run
 must be resolved before another run can use that thread. Approving or rejecting
 the report releases the thread once the worker applies the decision.
 

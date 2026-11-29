@@ -13,7 +13,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import ChannelVersions, Checkpoint, CheckpointMetadata
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import JsonValue
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 
 from decisionflow.config import Settings
 from decisionflow.domain.research import DecisionBrief, ToolRequest, UsageSummary
@@ -23,13 +23,13 @@ from decisionflow.llm.adapters import ProviderFailure, Result
 from decisionflow.llm.gate import Gate, Halt, owned, remaining, stop
 from decisionflow.persistence.checkpoints import checkpoint_saver
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import LLMAttempt, ReportReview
+from decisionflow.persistence.models import Job, LLMAttempt, ReportReview, ReportRevision
 from decisionflow.persistence.queue import Claim
 from decisionflow.research.fetch import FetchPolicy, SafeFetcher, Snapshot
 from decisionflow.research.tools import PersistedResearchTools
 from decisionflow.services.context import ContextOverflow, assemble
 from decisionflow.services.conversation import record
-from decisionflow.services.reviews import REPORT_REVISION
+from decisionflow.services.reviews import REPORT_REVISION, current_revision
 from decisionflow.services.runs import event
 from decisionflow.workflow.contracts import (
     EvidenceBatch,
@@ -132,6 +132,8 @@ class DurableRoles:
         repair: bool = False,
     ) -> object:
         node = f"research:{role}:{context.get('research_round', 0)}:{int(repair)}"
+        if context.get("revision_feedback"):
+            node += f":revision:{context['report_revision']}"
         async with self.database.sessions.begin() as session:
             run, now = await owned(session, self.claim)
             if run.status not in ("queued", "running"):
@@ -276,22 +278,26 @@ def research_settings(current: Settings, frozen: Mapping[str, Any]) -> Settings:
     return Settings.model_validate({**current.model_dump(), **policy})
 
 
-async def execute_review(database: Database, claim: Claim) -> None:
-    """Resolve a persisted review without model calls or active research time."""
+async def prepare_review(database: Database, claim: Claim) -> ReportReview | None:
+    """Apply a terminal decision or return a revision request for synthesis."""
     async with database.sessions.begin() as session:
         run, _ = await owned(session, claim)
+        if run.status not in ("queued", "running"):
+            return None
         review = await session.scalar(
-            select(ReportReview).where(
-                ReportReview.run_id == run.id,
+            select(ReportReview)
+            .join(Job, Job.run_id == ReportReview.run_id)
+            .where(
+                Job.id == claim.id,
                 ReportReview.project_id == run.project_id,
+                ReportReview.revision == current_revision(run),
+                Job.dedup_key == "review:" + cast(ReportReview.id, String),
             )
         )
-        if run.status != "queued":
-            return
         if review is None:
             raise ValueError("Missing persisted review")
-        if review.revision != REPORT_REVISION:
-            raise ValueError("Unsupported report revision")
+        if review.decision == "revise":
+            return review
         report = DecisionBrief.model_validate(run.result["report"])
         scope = ExecutionScope(project_id=run.project_id, thread_id=run.thread_id, run_id=run.id)
         question = run.question
@@ -306,11 +312,12 @@ async def execute_review(database: Database, claim: Claim) -> None:
             limits=limits,
             interrupt_for_review=True,
         )
-        status = await workflow.resolve_review(review.decision, report)
+        status = await workflow.resolve_review(review.decision, report, review.revision)
     async with database.sessions.begin() as session:
         run, _ = await owned(session, claim)
         run.status = status
         event(run, session, status, {"review_id": str(review.id), "revision": review.revision})
+    return None
 
 
 async def execute(
@@ -321,9 +328,11 @@ async def execute(
     tools: ResearchTools | None = None,
     embedder: Embedder | None = None,
 ) -> None:
+    revision_request = None
     if claim.kind == "review":
-        await execute_review(database, claim)
-        return
+        revision_request = await prepare_review(database, claim)
+        if revision_request is None:
+            return
     async with database.sessions.begin() as session:
         run, now = await owned(session, claim)
         if run.status not in ("queued", "running"):
@@ -332,6 +341,18 @@ async def execute(
             raise ValueError("Research worker received a different workflow")
         scope = ExecutionScope(project_id=run.project_id, thread_id=run.thread_id, run_id=run.id)
         config, question = dict(run.effective_config), run.question
+        prior = run.result.get("report")
+        revision = current_revision(run)
+        if claim.kind == "run" and prior is not None:
+            # A quota-resume job uses the original review and frozen report.
+            revision_request = await session.scalar(
+                select(ReportReview).where(
+                    ReportReview.run_id == run.id,
+                    ReportReview.project_id == run.project_id,
+                    ReportReview.revision == revision,
+                    ReportReview.decision == "revise",
+                )
+            )
         if (
             config["mode"] != database.settings.llm_mode
             or config["provider_label"] != database.settings.provider_project_label
@@ -419,9 +440,14 @@ async def execute(
                 execution_guard=guard,
                 interrupt_for_review=True,
             )
-            previous = await workflow.graph.aget_state(workflow.config)
             async with asyncio.timeout(available):
-                result = await workflow.run(resume=bool(previous.values))
+                if revision_request is None:
+                    previous = await workflow.graph.aget_state(workflow.config)
+                    result = await workflow.run(resume=bool(previous.values))
+                else:
+                    result = await workflow.resume_revision(
+                        revision, DecisionBrief.model_validate(prior), revision_request.feedback
+                    )
             async with database.sessions.begin() as session:
                 current, stamp = await owned(session, claim)
                 if current.status != "running":
@@ -433,16 +459,30 @@ async def execute(
                 current.active_since = None
                 current.status = result["status"]
                 current.stop_reason = result.get("stop_reason")
+                details = {"reason": current.stop_reason} if current.stop_reason else {}
                 if current.status == "awaiting_review":
                     report = DecisionBrief.model_validate(result["report"])
-                    current.result = {**current.result, "report": report.model_dump(mode="json")}
+                    published_revision = result.get("report_revision", REPORT_REVISION)
+                    expected_revision = revision + 1 if revision_request else REPORT_REVISION
+                    if published_revision != expected_revision:
+                        raise ValueError("Unexpected report revision")
+                    payload = report.model_dump(mode="json")
+                    session.add(
+                        ReportRevision(
+                            run_id=current.id,
+                            project_id=current.project_id,
+                            revision=published_revision,
+                            report=payload,
+                        )
+                    )
+                    current.result = {
+                        **current.result,
+                        "report": payload,
+                        "report_revision": published_revision,
+                    }
                     await record(session, current, report.executive_summary)
-                event(
-                    current,
-                    session,
-                    current.status,
-                    {"reason": current.stop_reason} if current.stop_reason else {},
-                )
+                    details = {"revision": published_revision}
+                event(current, session, current.status, details)
     except ExecutionHalted:
         # The failed graph node stays pending; explicit resume uses its checkpoint.
         return

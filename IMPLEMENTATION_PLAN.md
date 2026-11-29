@@ -112,7 +112,7 @@ All Gemini traffic passes through one budget/rate gate. Conservative proposed ap
 | Application requests/minute | 4, configurable to the account's lower limit |
 | Application estimated input tokens/minute | 20,000, configurable |
 | Physical provider attempts/run | 12, including retries/repair/summarization |
-| Total estimated tokens/run | 40,000 input + reserved output/thinking allowance |
+| Total estimated tokens/run | 60,000 input + reserved output/thinking allowance |
 | Maximum output/call | 2,500 tokens, synthesis up to 4,000 within run budget |
 | Research repair cycles | 1 |
 | Human revision cycles/run | 2, sharing the original run budget |
@@ -1204,3 +1204,26 @@ cached-model tests were skipped because no verified embedding cache was supplied
 The review tests cover both decisions, API authorization and scope, stale
 revisions, concurrent idempotency, and worker recovery for interrupted and legacy
 checkpoints. Ruff, formatting, strict mypy and whitespace checks passed.
+
+The second increment adds report revision requests with required operator feedback.
+The worker resumes the same checkpoint at synthesis using the existing verified
+artifacts and remaining run budget. Revised synthesis responses have their own
+durable cache and usage identity. The new draft returns to `awaiting_review`.
+Quota resume and recovery after checkpoint writes continue the accepted revision.
+
+Migration `0010_report_revisions` backfills existing briefs as revision 1 and
+keeps an immutable row for each published draft. Reviews are bound to a single
+revision and the API exposes earlier drafts and ordered review history. Memory
+candidates bind to the published revision at proposal, and follow-up continuity
+uses the latest published summary from each prior run. The new-run default
+estimated input allowance rises from 40,000 to 60,000 to cover the standard mock
+report and one revision. Existing runs retain their frozen allowance.
+
+The remaining Phase 4 work is MCP stdio routing and approved local ticket creation.
+
+Validation: 352 tests passed with disposable PostgreSQL and pgvector. Three
+tests requiring a verified embedding cache were skipped. Coverage includes
+stale approval and review replay, revision publication after worker loss,
+quota resume, original budget exhaustion, memory provenance, migration
+backfill, and preservation of existing reviews. Ruff, formatting, strict mypy
+and whitespace checks passed.

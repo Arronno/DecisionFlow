@@ -16,7 +16,7 @@ from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import Evidence, Job, ProviderGate, Run, Source
 from decisionflow.persistence.queue import Queue
 from decisionflow.services.projects import create_project
-from decisionflow.services.runs import read, resume, submit
+from decisionflow.services.runs import RunConflict, read, resume, submit
 from decisionflow.worker import process_claim, serve
 from decisionflow.workflow.execution import DurableRoles, FencedSaver, execute
 from decisionflow.workflow.mock import MockResearchRoles
@@ -384,3 +384,200 @@ async def test_report_review_api_and_checkpoint_recovery(
             path + "/review", params=params, headers=headers, json=payload
         )
         assert replay_after.json() == first.json()
+
+
+async def test_revision_reuses_verified_context_and_publishes_once(database, monkeypatch):
+    from decisionflow.persistence.models import ConversationTurn
+    from decisionflow.services import memory
+    from decisionflow.workflow.graph import ResearchWorkflow
+
+    run, claim = await claimed(database)
+    queue = Queue(database)
+    assert await process_claim(queue, claim, lambda c: execute(database, c))
+    initial = await read(database, run.project_id, run.id)
+    candidate = await memory.propose(
+        database,
+        run.project_id,
+        memory.MemoryInput(
+            id=uuid4(), kind="research_summary", content="Draft one only", source_run_id=run.id
+        ),
+    )
+    app = create_app(database.settings.model_copy(update={"operator_api_token": SecretStr("test")}))
+    headers = {"Authorization": "Bearer test", "Idempotency-Key": "revise-first"}
+    path = f"/api/v1/research/runs/{run.id}"
+    params = {"project_id": str(run.project_id)}
+    payload = {"revision": 1, "decision": "revise", "feedback": "Clarify the summary"}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
+    ):
+        response = await client.post(
+            path + "/review", params=params, headers=headers, json={**payload, "feedback": " "}
+        )
+        assert response.status_code == 422
+        accepted = await client.post(path + "/review", params=params, headers=headers, json=payload)
+        assert accepted.status_code == 202
+        revised_claim = await queue.claim("revision-worker")
+        assert revised_claim and revised_claim.kind == "review"
+        original = ResearchWorkflow.resume_revision
+
+        async def crash(self, *args):
+            result = await original(self, *args)
+            assert result["status"] == "awaiting_review", result.get("stop_reason")
+            raise RuntimeError("Worker crashed after revision checkpoint")
+
+        roles = MockResearchRoles()
+        with monkeypatch.context() as patch:
+            patch.setattr(ResearchWorkflow, "resume_revision", crash)
+            with pytest.raises(RuntimeError, match="after revision checkpoint"):
+                await execute(database, revised_claim, roles=roles)
+        assert roles.calls == [("synthesis", False)]
+        pending = await client.get(path + "/report", params=params, headers=headers)
+        assert pending.headers["Report-Revision"] == "1"
+        assert pending.json() == initial["result"]["report"]
+        async with database.sessions.begin() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.id == revised_claim.id)
+                .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
+            )
+        await serve(database.settings, asyncio.Event(), once=True)
+        after = await client.get(path, params=params, headers=headers)
+        assert after.json()["status"] == "awaiting_review", after.json()
+        assert after.json()["report_revision"] == 2
+        latest = await client.get(path + "/report", params=params, headers=headers)
+        assert latest.headers["Report-Revision"] == "2"
+        report = latest.json()
+        assert report["usage"]["physical_attempts"] == 5
+        assert report["executive_summary"] != pending.json()["executive_summary"]
+        for field in ("analysis", "verification", "references", "evidence", "as_of", "coverage"):
+            assert report[field] == pending.json()[field]
+        old = await client.get(path + "/report", params={**params, "revision": 1}, headers=headers)
+        assert old.json() == pending.json()
+        replay = await client.post(path + "/review", params=params, headers=headers, json=payload)
+        assert replay.json() == accepted.json()
+        new_key = {**headers, "Idempotency-Key": "approve-second"}
+        for revision, code in [(1, 409), (2, 202)]:
+            response = await client.post(
+                path + "/review",
+                params=params,
+                headers=new_key,
+                json={"revision": revision, "decision": "approve"},
+            )
+            assert response.status_code == code
+        await serve(database.settings, asyncio.Event(), once=True)
+        final = await read(database, run.project_id, run.id)
+        assert final["status"] == "approved"
+        assert len(final["usage"]) == 5
+        history = await client.get(path + "/reviews", params=params, headers=headers)
+        assert [(row["revision"], row["decision"]) for row in history.json()] == [
+            (1, "revise"),
+            (2, "approve"),
+        ]
+        with pytest.raises(RunConflict, match="earlier report revision"):
+            await memory.decide(
+                database,
+                run.project_id,
+                candidate.id,
+                memory.DecisionInput(decision="approved", actor="operator", reason="Reviewed"),
+            )
+        follow_up = await submit(
+            database,
+            run.project_id,
+            "Follow-up",
+            "after-revision",
+            run.thread_id,
+            workflow="research",
+        )
+        turn = follow_up.effective_config["context_snapshot"]["recent_turns"][0]
+        assert turn["assistant"] == report["executive_summary"]
+        assert turn["review_status"] == "approved"
+        async with database.sessions() as session:
+            assert await session.scalar(select(func.count()).select_from(ConversationTurn)) == 1
+
+
+@pytest.mark.parametrize("quota_pause", [False, True])
+async def test_revision_preserves_call_budget_and_resumes_from_quota(database, quota_pause):
+    from decisionflow.services import reviews
+
+    database.settings = database.settings.model_copy(
+        update={
+            "max_llm_calls_per_run": 12 if quota_pause else 4,
+            "llm_max_input_tokens_per_run": 100000,
+        }
+    )
+    run, claim = await claimed(database)
+    queue = Queue(database)
+    assert await process_claim(queue, claim, lambda c: execute(database, c))
+    await reviews.submit(
+        database,
+        run.project_id,
+        run.id,
+        "revise",
+        reviews.ReviewInput(revision=1, decision="revise", feedback="Improve summary"),
+    )
+    revision = await queue.claim("revision-worker")
+    assert revision
+
+    class QuotaRoles(MockResearchRoles):
+        async def invoke(self, role, context, *, repair=False):
+            assert role == "synthesis"
+            assert context["revision_feedback"] == "Improve summary"
+            assert context["previous_draft"]["executive_summary"]
+            raise ProviderFailure("daily_quota", quota=True)
+
+    assert await process_claim(queue, revision, lambda c: execute(database, c, roles=QuotaRoles()))
+    current = await read(database, run.project_id, run.id)
+    assert current["result"]["report_revision"] == 1
+    if not quota_pause:
+        assert current["status"] == "failed"
+        assert current["stop_reason"] == "role_budget_exhausted"
+        assert len(current["usage"]) == 4
+        return
+    assert current["status"] == "paused_quota"
+    async with database.sessions.begin() as session:
+        await session.execute(update(ProviderGate).values(cooldown_until=None))
+    await resume(database, run.project_id, run.id, "resume-revision")
+    retry = await queue.claim("quota-retry")
+    assert retry and retry.kind == "run"
+    roles = MockResearchRoles()
+    assert await process_claim(queue, retry, lambda c: execute(database, c, roles=roles))
+    final = await read(database, run.project_id, run.id)
+    assert final["status"] == "awaiting_review", final["stop_reason"]
+    assert final["result"]["report_revision"] == 2
+    assert roles.calls == [("synthesis", False)]
+    assert len(final["usage"]) == 6
+
+
+async def test_report_revision_migration_preserves_existing_reviews(database):
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    from decisionflow.persistence.models import ReportReview, ReportRevision
+    from decisionflow.services import reviews
+
+    run, claim = await claimed(database)
+    queue = Queue(database)
+    assert await process_claim(queue, claim, lambda c: execute(database, c))
+    await reviews.submit(
+        database,
+        run.project_id,
+        run.id,
+        "approve-before-upgrade",
+        reviews.ReviewInput(revision=1, decision="approve"),
+    )
+    await serve(database.settings, asyncio.Event(), once=True)
+    configuration = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    await asyncio.to_thread(command.downgrade, configuration, "0009_report_reviews")
+    await asyncio.to_thread(command.upgrade, configuration, "head")
+    async with database.sessions() as session:
+        report = await session.get(ReportRevision, (run.id, run.project_id, 1))
+        assert report is not None
+        review = await session.scalar(select(ReportReview).where(ReportReview.run_id == run.id))
+        assert review is not None
+        assert (review.revision, review.decision) == (1, "approve")
+    result = await read(database, run.project_id, run.id)
+    assert result["status"] == "approved"
+    assert report.report == result["result"]["report"]

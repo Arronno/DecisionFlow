@@ -82,6 +82,8 @@ class ResearchState(TypedDict, total=False):
     analysis: Analysis
     verification: Verification
     report: DecisionBrief
+    report_revision: Annotated[int, Field(ge=1, le=101)]
+    revision_feedback: Annotated[str, StringConstraints(max_length=1000)]
     budget_snapshot: UsageSummary
     research_round: Literal[0, 1, 2, 3]
     status: Literal[

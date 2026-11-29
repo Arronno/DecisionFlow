@@ -124,7 +124,11 @@ class ResearchWorkflow:
                 lambda state: "review" if state.get("status") == "awaiting_review" else "end",
                 {"review": "review", "end": END},
             )
-            builder.add_edge("review", END)
+            builder.add_conditional_edges(
+                "review",
+                lambda state: "synthesis" if self.running(state) else "end",
+                {"synthesis": "synthesis", "end": END},
+            )
         else:
             builder.add_edge("validate_report", END)
         self.graph = builder.compile(checkpointer=checkpointer, name="research-v1")
@@ -192,11 +196,13 @@ class ResearchWorkflow:
             result.pop("__interrupt__", None)
             return self.checked(result)
 
-    async def resolve_review(self, decision: str, report: DecisionBrief) -> str:
+    async def resolve_review(self, decision: str, report: DecisionBrief, revision: int = 1) -> str:
         with tracing_context(enabled=False):
             snapshot = await self.graph.aget_state(self.config)
             data = self.checked(snapshot.values)
-            if data.get("report") != report.model_dump(mode="json"):
+            if data.get("report_revision", 1) != revision or data.get(
+                "report"
+            ) != report.model_dump(mode="json"):
                 raise ValueError("Review report does not match checkpoint")
             expected = {"approve": "approved", "reject": "rejected"}[decision]
             if snapshot.next == ("review",) and data["status"] == "awaiting_review":
@@ -212,9 +218,45 @@ class ResearchWorkflow:
                 raise ValueError("Checkpoint does not match persisted review")
             return expected
 
+    async def resume_revision(
+        self, revision: int, report: DecisionBrief, feedback: str
+    ) -> dict[str, Any]:
+        with tracing_context(enabled=False):
+            snapshot = await self.graph.aget_state(self.config)
+            data = self.checked(snapshot.values)
+            checkpoint_revision = data.get("report_revision", 1)
+            if checkpoint_revision == revision + 1 and data.get("revision_feedback") == feedback:
+                return await self.run(resume=True)
+            if (
+                checkpoint_revision != revision
+                or data["status"] != "awaiting_review"
+                or data.get("report") != report.model_dump(mode="json")
+            ):
+                raise ValueError("Revision request does not match checkpoint")
+            if not snapshot.next:
+                # Legacy Phase 3 drafts have no pending interrupt.
+                await self.graph.aupdate_state(
+                    self.config, self.revision_patch(revision, feedback), as_node="review"
+                )
+                return await self.run(resume=True)
+            if snapshot.next != ("review",):
+                raise ValueError("Checkpoint is not awaiting review")
+            result = await self.graph.ainvoke(
+                Command(resume={"feedback": feedback}), self.config, durability="sync"
+            )
+            result.pop("__interrupt__", None)
+            return self.checked(result)
+
+    @staticmethod
+    def revision_patch(revision: int, feedback: str) -> dict[str, Any]:
+        return {"status": "running", "report_revision": revision + 1, "revision_feedback": feedback}
+
     async def review(self, state: ResearchState) -> dict[str, Any]:
-        self.checked(state)
-        decision = interrupt({"kind": "report_review"})
+        data = self.checked(state)
+        revision = data.get("report_revision", 1)
+        decision = interrupt({"kind": "report_review", "revision": revision})
+        if isinstance(decision, dict):
+            return self.revision_patch(revision, decision["feedback"])
         return {"status": {"approve": "approved", "reject": "rejected"}[decision]}
 
     async def prepare(self, state: ResearchState) -> dict[str, Any]:
@@ -259,7 +301,27 @@ class ResearchWorkflow:
                 calls += 1
                 trace.append(role)
                 async with asyncio.timeout(timeout):
-                    raw = await self.roles.invoke(role, data, repair=repair)
+                    context = data
+                    if role == "synthesis" and data.get("revision_feedback"):
+                        # Verified material is already present in the synthesis context.
+                        context = {**data}
+                        draft = context.pop("report")
+                        context["previous_draft"] = {
+                            key: value
+                            for key, value in draft.items()
+                            if key
+                            not in (
+                                "analysis",
+                                "verification",
+                                "evidence",
+                                "references",
+                                "usage",
+                                "question",
+                                "as_of",
+                                "coverage",
+                            )
+                        }
+                    raw = await self.roles.invoke(role, context, repair=repair)
                 self.guard(data)
                 usage = await self.usage_reader() if self.usage_reader is not None else None
                 if usage is not None and role == "synthesis" and isinstance(raw, dict):

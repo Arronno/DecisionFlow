@@ -88,6 +88,18 @@ class Run(Identity, Base):
     )
 
 
+class ReportRevision(Base):
+    __tablename__ = "report_revisions"
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        CheckConstraint("revision > 0", name="report_revision_positive"),
+    )
+
+
 class ReportReview(Identity, Base):
     __tablename__ = "report_reviews"
     project_id: Mapped[UUID]
@@ -98,9 +110,17 @@ class ReportReview(Identity, Base):
     idempotency_key: Mapped[str] = mapped_column(String(120))
     __table_args__ = (
         ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
-        UniqueConstraint("run_id", name="one_report_review_per_run"),
+        ForeignKeyConstraint(
+            ["run_id", "project_id", "revision"],
+            ["report_revisions.run_id", "report_revisions.project_id", "report_revisions.revision"],
+        ),
+        UniqueConstraint("run_id", "revision", name="one_report_review_per_revision"),
+        UniqueConstraint("run_id", "idempotency_key", name="report_review_idempotency"),
         CheckConstraint("revision > 0", name="report_review_revision"),
-        CheckConstraint("decision IN ('approve','reject')", name="report_review_decision"),
+        CheckConstraint("decision IN ('approve','reject','revise')", name="report_review_decision"),
+        CheckConstraint(
+            "decision <> 'revise' OR trim(feedback) <> ''", name="report_review_feedback"
+        ),
     )
 
 
@@ -456,11 +476,20 @@ class Memory(Identity, Base):
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
     kind: Mapped[str] = mapped_column(String(30))
     content: Mapped[str] = mapped_column(Text)
+    source_report_revision: Mapped[int | None]
     source_run_id: Mapped[UUID | None]
     supersedes_id: Mapped[UUID | None]
     __table_args__ = (
         UniqueConstraint("id", "project_id", name="memory_scope"),
         ForeignKeyConstraint(["source_run_id", "project_id"], ["runs.id", "runs.project_id"]),
+        ForeignKeyConstraint(
+            ["source_run_id", "project_id", "source_report_revision"],
+            ["report_revisions.run_id", "report_revisions.project_id", "report_revisions.revision"],
+        ),
+        CheckConstraint(
+            "source_report_revision IS NULL OR source_run_id IS NOT NULL",
+            name="memory_revision_source",
+        ),
         ForeignKeyConstraint(
             ["supersedes_id", "project_id"], ["memories.id", "memories.project_id"]
         ),

@@ -16,6 +16,7 @@ from decisionflow.persistence.models import (
     Thread,
 )
 from decisionflow.services import memory
+from decisionflow.services.reviews import REPORT_REVISION
 from decisionflow.services.runs import RunConflict, ScopedNotFound
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}", tags=["memory and context"])
@@ -27,6 +28,9 @@ def candidate(item: Memory, decision: MemoryDecision | None = None) -> dict[str,
         "kind": item.kind,
         "content": item.content,
         "source_run_id": str(item.source_run_id) if item.source_run_id else None,
+        "source_report_revision": (item.source_report_revision or REPORT_REVISION)
+        if item.source_run_id
+        else None,
         "supersedes_id": str(item.supersedes_id) if item.supersedes_id else None,
         "created_at": item.created_at,
         "decision": decision.decision if decision else "pending",

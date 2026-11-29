@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from decisionflow.domain.research import Contract
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import Memory, MemoryDecision, Project, Run
+from decisionflow.services.reviews import REPORT_REVISION, current_revision
 from decisionflow.services.runs import RunConflict, ScopedNotFound
 
 
@@ -90,6 +91,7 @@ async def propose(database: Database, project_id: UUID, payload: MemoryInput) ->
             if any(getattr(previous, key) != value for key, value in payload.model_dump().items()):
                 raise RunConflict("Memory identifier describes another candidate")
             return previous
+        source_revision = None
         if payload.source_run_id is not None:
             run = await session.scalar(
                 select(Run).where(Run.id == payload.source_run_id, Run.project_id == project_id)
@@ -98,6 +100,7 @@ async def propose(database: Database, project_id: UUID, payload: MemoryInput) ->
                 raise ScopedNotFound
             if run.effective_config.get("workflow") != "research" or "report" not in run.result:
                 raise RunConflict("Memory provenance requires a research report")
+            source_revision = current_revision(run)
         if payload.supersedes_id is not None:
             old = await session.scalar(
                 select(Memory).where(
@@ -108,7 +111,9 @@ async def propose(database: Database, project_id: UUID, payload: MemoryInput) ->
                 raise ScopedNotFound
             if old.kind != payload.kind:
                 raise RunConflict("Supersession must preserve memory kind")
-        memory = Memory(project_id=project_id, **payload.model_dump())
+        memory = Memory(
+            project_id=project_id, source_report_revision=source_revision, **payload.model_dump()
+        )
         session.add(memory)
         await session.flush()
         return memory
@@ -140,6 +145,8 @@ async def decide(
                 run = await session.get(Run, memory.source_run_id, with_for_update=True)
                 if run is None or run.status != "approved":
                     raise RunConflict("Unreviewed or rejected reports cannot become active memory")
+                if (memory.source_report_revision or REPORT_REVISION) != current_revision(run):
+                    raise RunConflict("Memory candidate refers to an earlier report revision")
             if memory.supersedes_id is not None:
                 old = (
                     await session.execute(
@@ -187,6 +194,9 @@ async def selected(
                 "kind": m.kind,
                 "content": m.content,
                 "source_run_id": str(m.source_run_id) if m.source_run_id else None,
+                "source_report_revision": (m.source_report_revision or REPORT_REVISION)
+                if m.source_run_id
+                else None,
                 "approved_at": d.created_at.isoformat(),
                 "approval_id": str(d.id),
                 "freshly_verified": False,

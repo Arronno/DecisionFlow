@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import String, func, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from decisionflow.persistence.models import ConversationSummary, ConversationTurn, Run, Thread
@@ -15,7 +15,11 @@ async def snapshot(
 ) -> dict[str, object]:
     turns = (
         await session.execute(
-            select(ConversationTurn, Run.status)
+            select(
+                ConversationTurn,
+                Run.status,
+                type_coerce(Run.result["report"]["executive_summary"].astext, String),
+            )
             .join(Run, Run.id == ConversationTurn.run_id)
             .where(
                 ConversationTurn.project_id == project_id,
@@ -41,10 +45,10 @@ async def snapshot(
                 "run_id": str(t.run_id),
                 "sequence": t.sequence,
                 "user": t.user_text,
-                "assistant": t.assistant_text,
+                "assistant": latest_summary or t.assistant_text,
                 "review_status": review_status,
             }
-            for t, review_status in reversed(turns)
+            for t, review_status, latest_summary in reversed(turns)
         ],
         "summary": {
             "id": str(summary.id),
@@ -95,8 +99,12 @@ async def record(session: AsyncSession, run: Run, assistant_text: str) -> None:
         .limit(1)
     )
     older = (
-        await session.scalars(
-            select(ConversationTurn)
+        await session.execute(
+            select(
+                ConversationTurn,
+                type_coerce(Run.result["report"]["executive_summary"].astext, String),
+            )
+            .join(Run, Run.id == ConversationTurn.run_id)
             .where(
                 ConversationTurn.thread_id == run.thread_id, ConversationTurn.sequence <= through
             )
@@ -107,12 +115,12 @@ async def record(session: AsyncSession, run: Run, assistant_text: str) -> None:
     # Preserve exact quoted user text and IDs where space permits; omit whole entries.
     # Raw turns and canonical reports remain the authority, not this lossy convenience.
     entries: list[dict[str, object]] = []
-    for turn in older:
+    for turn, latest_summary in older:
         entry = {
             "sequence": turn.sequence,
             "run_id": str(turn.run_id),
             "user": turn.user_text,
-            "assistant": turn.assistant_text,
+            "assistant": latest_summary or turn.assistant_text,
         }
         candidate = json.dumps(
             {
