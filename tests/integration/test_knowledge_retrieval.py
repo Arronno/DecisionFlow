@@ -566,3 +566,103 @@ async def test_follow_up_recovers_pinned_citations_and_context_after_collection_
         )
         assert collection.payload == pinned
         assert await session.scalar(select(func.count()).select_from(ConversationTurn)) == 2
+
+
+async def test_real_stdio_tools_share_scope_and_review_provenance(database, monkeypatch):
+    from mcp.client import Client
+
+    from decisionflow.knowledge.embedding_model import FINGERPRINT
+    from decisionflow.mcp.client import ProjectMCP, verify_listing
+    from decisionflow.mcp.contracts import (
+        DecisionsResult,
+        DocumentResult,
+        MCPToolFailure,
+        SearchResult,
+    )
+    from decisionflow.services import reviews
+    from decisionflow.worker import serve
+
+    project = await create_project(database, "MCP project", "")
+    run = await submit(database, project.id, "MCP question", "stdio", workflow="research")
+    scope = ExecutionScope(project_id=project.id, thread_id=run.thread_id, run_id=run.id)
+    client = ProjectMCP(database.settings, scope, FINGERPRINT)
+    project_args = {"project_id": str(project.id)}
+    search = await client.call("search_knowledge_base", {**project_args, "query": "synthetic"})
+    assert SearchResult.model_validate(search).hits == ()
+
+    async def reject_local_search(*args, **kwargs):
+        pytest.fail("The worker must use the subprocess for production knowledge search")
+
+    monkeypatch.setattr(RetrievalService, "search", reject_local_search)
+    await serve(database.settings, asyncio.Event(), once=True)
+    async with database.sessions() as session:
+        pinned = await session.scalar(
+            select(KnowledgeCollection).where(KnowledgeCollection.run_id == run.id)
+        )
+        assert pinned is not None
+        assert pinned.payload == {"evidence": [], "references": [], "errors": []}
+    pending = await client.call("list_project_decisions", project_args)
+    assert DecisionsResult.model_validate(pending).decisions == ()
+    approved = await reviews.submit(
+        database,
+        project.id,
+        run.id,
+        "approve",
+        reviews.ReviewInput(revision=1, decision="approve"),
+    )
+    await serve(database.settings, asyncio.Event(), once=True)
+    result = await client.call("list_project_decisions", {**project_args, "limit": 1})
+    (decision,) = DecisionsResult.model_validate(result).decisions
+    assert (decision.run_id, decision.revision, decision.review_id) == (run.id, 1, approved.id)
+    page = await client.call("list_project_decisions", {**project_args, "offset": 1})
+    assert DecisionsResult.model_validate(page).decisions == ()
+
+    document, _ = await indexed(
+        database, project=project.id, text="# Operations\n\n" + "word " * 900
+    )
+    foreign, _ = await indexed(database)
+    args = {**project_args, "document_id": str(document.id), "section": "Operations"}
+    result = await client.call("retrieve_document", args)
+    excerpt = DocumentResult.model_validate(result)
+    assert (excerpt.document_id, excerpt.heading, excerpt.version) == (document.id, "Operations", 1)
+    assert excerpt.truncated and len(excerpt.excerpt) == excerpt.end - excerpt.start == 4000
+    with pytest.raises(MCPToolFailure, match="policy_denied"):
+        await client.call("retrieve_document", {**args, "document_id": str(foreign.id)})
+    async with Client(client.parameters, mode="legacy") as raw:
+        verify_listing(await raw.list_tools())
+        for name, arguments, category in (
+            (
+                "search_knowledge_base",
+                {"project_id": str(foreign.project_id), "query": "synthetic"},
+                "policy_denied",
+            ),
+            ("retrieve_document", {**args, "page": 201}, "invalid_tool"),
+        ):
+            denied = await raw.session.call_tool(name, arguments)
+            assert denied.is_error and denied.content[0].text == category
+
+
+@pytest.mark.embeddings
+async def test_worker_cites_document_retrieved_through_real_mcp(database, request):
+    from pathlib import Path
+
+    from decisionflow.knowledge.embedding_model import LocalEmbedder
+    from decisionflow.worker import serve
+
+    cache = Path(request.config.getoption("embedding_cache"))
+    database.settings = database.settings.model_copy(update={"embedding_cache_directory": cache})
+    document, _ = await indexed(
+        database,
+        text="Synthetic feature",
+        embedder=LocalEmbedder(cache),
+    )
+    run = await submit(
+        database, document.project_id, "Synthetic question", "mcp", workflow="research"
+    )
+    await serve(database.settings, asyncio.Event(), once=True)
+    result = await read(database, run.project_id, run.id)
+    assert result["status"] == "awaiting_review", result["stop_reason"]
+    report = DecisionBrief.model_validate(result["result"]["report"])
+    document_ref = next(ref for ref in report.references if ref.document_id == document.id)
+    citation = next(item for item in report.evidence if item.source_id == document_ref.id)
+    assert citation.excerpt == "Synthetic feature"

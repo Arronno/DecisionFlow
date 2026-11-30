@@ -10,7 +10,7 @@ flowchart TD
     Start --> Prepare[Validate scope and deadline]
     Prepare --> Planner
     Planner --> External[External source collection]
-    Planner --> Knowledge[Project document retrieval]
+    Planner --> Knowledge[Project document retrieval via MCP stdio]
     External --> Join[Join both branches]
     Knowledge --> Join
     Join --> Analysis
@@ -163,6 +163,43 @@ original allowlist and current resource limits can tighten the frozen fetch limi
 resuming cannot silently broaden network permission. No live Gemini or external
 research requests are made by the test suite.
 
+## Local MCP transport
+
+The worker starts the installed Python interpreter with
+`-I -m decisionflow.mcp.server` for each knowledge search that has no saved
+collection. The child receives the configured database connection, the scoped
+project/thread/run, and the local retrieval settings. The SDK's platform
+environment allowlist applies and the child skips the application dotenv file.
+The worker uses the official SDK v2 to initialize the stdio session, discover
+the three read tools, and compare both advertised schemas with the installed
+contracts before mapping a tool into LangChain.
+
+The worker sends only `search_knowledge_base` from the graph. Document excerpts
+and approved-decision history are available to the scoped client as read tools.
+The server validates arguments and checks the run and project on each call.
+Knowledge searches use the same retrieval service as the REST endpoint.
+The worker still checks every returned citation against its immutable scoped
+chunk and uses the current lease when it commits evidence and the collection.
+Recovery reuses the committed collection, including empty results.
+
+The local client serializes calls, bounds results, and applies a deadline across
+startup and exchange. The graph's existing per-run tool budget covers knowledge
+and external research calls. Cancellation closes the SDK session and reaps the
+child. Tool errors return bounded categories, allowing the graph to retain
+evidence from the other research branch. The subprocess can load its own local
+embedding model when indexed documents are present.
+
+Run the three-tool stdio and workflow check against a disposable PostgreSQL
+database with pgvector:
+
+```bash
+uv run --locked pytest tests/integration/test_knowledge_retrieval.py \
+  --integration-db-url "$TEST_DATABASE_URL" -k real_stdio
+```
+
+Pass `--embedding-cache /path/to/verified-cache` and use `-k real_mcp` to verify
+a real model-backed citation through the production worker.
+
 ## Phase 2 acceptance evaluation
 
 The labeled `phase2-synthetic-v1` suite is a deterministic acceptance check, with
@@ -247,8 +284,8 @@ Phase 2 is complete against these synthetic acceptance criteria. Phase 3, Stage 
 now connects project-scoped document retrieval and citations;
 Phase 3, Stage 5 adds explicit operator memory decisions, frozen continuity,
 versioned extractive summaries and prompt budgeting (see the README).
-Phase 4 adds checkpointed report approval, rejection, and revision. MCP routing
-and ticket materialization are upcoming Phase 4 work. Broader operational hardening remains Phase 5. A real-key Gemini
+Phase 4 adds checkpointed report approval, rejection, revision, and MCP stdio
+retrieval. Approved ticket materialization remains Phase 4 work. Broader operational hardening remains Phase 5. A real-key Gemini
 smoke and real semantic-quality evaluation have not been performed; all current
 model adapter tests use in-memory HTTP responses.
 

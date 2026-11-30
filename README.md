@@ -46,8 +46,9 @@ Live Gemini access has not been tested against a real key. See the
 
 The badges cover the full planned stack. The LangGraph workflow currently uses
 mock fixtures; document extraction and local indexes are available through the
-API, including project knowledge retrieval. Operator-approved memory and report review are available. MCP integration is planned. GitHub Codespaces is optional. Exact installed versions are in
-[uv.lock](uv.lock).
+API. The research worker retrieves project knowledge through local MCP stdio.
+Operator-approved memory and report review are available. GitHub Codespaces is
+optional. Exact installed versions are in [uv.lock](uv.lock).
 
 ## Mock research workflow
 
@@ -395,6 +396,27 @@ the original allowance before a revision succeeds.
 
 See [durable execution](docs/research-workflow.md#durable-worker-and-api) for recovery,
 quota resume, budget accounting, and the distinction between mock and live research.
+
+## Local MCP tools
+
+The research worker launches the installed DecisionFlow MCP server over stdio
+when it needs project knowledge. No additional service or port is required.
+The server provides three project-scoped tools:
+
+| Tool | Result |
+| --- | --- |
+| `search_knowledge_base` | Up to four ranked chunks with scores and source locators |
+| `retrieve_document` | Up to 4,000 characters from a document segment, optionally selected by page or heading |
+| `list_project_decisions` | Up to eight approved report decisions per page with their revision and review IDs |
+
+The worker supplies the project, run, and database settings to the subprocess.
+Tool arguments must match that project scope. The worker validates returned
+chunks against stored snapshots before it commits evidence and citations.
+MCP failures appear as research tool errors and the report can still use
+evidence from other sources.
+
+The [research workflow guide](docs/research-workflow.md#local-mcp-transport)
+describes the transport and the real-stdio integration tests.
 
 ## Development setup
 

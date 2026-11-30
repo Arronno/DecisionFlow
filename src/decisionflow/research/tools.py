@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -22,8 +23,9 @@ from decisionflow.domain.research import (
     ToolRequest,
 )
 from decisionflow.knowledge.errors import DocumentError
-from decisionflow.knowledge.retrieval import RetrievalService
+from decisionflow.knowledge.retrieval import RetrievalHit, RetrievalService
 from decisionflow.llm.gate import owned
+from decisionflow.mcp.contracts import MCPToolFailure
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import (
     Document,
@@ -40,6 +42,10 @@ from decisionflow.research.fetch import FetchPolicy, ResearchFailure, SafeFetche
 from decisionflow.workflow.contracts import EvidenceBatch, ExecutionScope
 
 
+class KnowledgeSearch(Protocol):
+    async def search(self, project_id: UUID, query: str, *, top_k: int) -> list[RetrievalHit]: ...
+
+
 class PersistedResearchTools:
     def __init__(
         self,
@@ -49,7 +55,7 @@ class PersistedResearchTools:
         *,
         cache_seconds: int = 3600,
         curated_urls: tuple[str, ...] = (),
-        retrieval: RetrievalService | None = None,
+        retrieval: KnowledgeSearch | None = None,
         claim: Claim | None = None,
     ) -> None:
         if not 0 <= cache_seconds <= 86400 or len(curated_urls) > 16:
@@ -71,7 +77,7 @@ class PersistedResearchTools:
         scope: ExecutionScope,
         settings: Settings,
         *,
-        retrieval: RetrievalService | None = None,
+        retrieval: KnowledgeSearch | None = None,
         claim: Claim | None = None,
     ) -> "PersistedResearchTools":
         return cls(
@@ -294,6 +300,8 @@ class PersistedResearchTools:
             # Four references per tool request respects the graph's 32-source budget
             # even when eight requests fan out across both research branches.
             hits = await self.retrieval.search(self.scope.project_id, request.query, top_k=4)
+        except MCPToolFailure as exc:
+            raise ResearchFailure(exc.category, "Project knowledge MCP retrieval failed") from None
         except DocumentError as exc:
             raise ResearchFailure(
                 "timeout" if exc.category == "knowledge_timeout" else "source_unavailable",

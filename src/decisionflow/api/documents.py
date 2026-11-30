@@ -9,10 +9,12 @@ from sqlalchemy import select
 
 from decisionflow.api.projects import database_for
 from decisionflow.api.runs import Key
+from decisionflow.knowledge.documents import load_snapshot
 from decisionflow.knowledge.embedding_model import FINGERPRINT
+from decisionflow.knowledge.errors import DocumentError
 from decisionflow.knowledge.extraction_contracts import ExtractedText
-from decisionflow.knowledge.staging import DocumentError, request_extraction, submit
-from decisionflow.persistence.models import Document, DocumentIndex, DocumentSnapshot, Job
+from decisionflow.knowledge.staging import request_extraction, submit
+from decisionflow.persistence.models import Document, DocumentIndex, Job
 from decisionflow.services.runs import ScopedNotFound
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/documents", tags=["documents"])
@@ -138,19 +140,12 @@ async def extract_document(project_id: UUID, document_id: UUID, request: Request
 @router.get("/{document_id}/text", response_model=ExtractedText)
 async def extracted_text(project_id: UUID, document_id: UUID, request: Request) -> ExtractedText:
     async with database_for(request).sessions() as session:
-        document = await session.scalar(
-            select(Document).where(Document.id == document_id, Document.project_id == project_id)
-        )
-        if document is None:
-            raise HTTPException(404, "Document not found")
-        snapshot = await session.scalar(
-            select(DocumentSnapshot).where(
-                DocumentSnapshot.document_id == document_id,
-                DocumentSnapshot.project_id == project_id,
-            )
-        )
-        if snapshot is None:
-            raise HTTPException(409, "Document text is not ready")
+        try:
+            _, snapshot = await load_snapshot(session, project_id, document_id)
+        except ScopedNotFound:
+            raise HTTPException(404, "Document not found") from None
+        except DocumentError:
+            raise HTTPException(409, "Document text is not ready") from None
         return ExtractedText(
             extractor_version=snapshot.extractor_version,
             text=snapshot.text,

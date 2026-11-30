@@ -17,16 +17,18 @@ from sqlalchemy import String, cast, select
 
 from decisionflow.config import Settings
 from decisionflow.domain.research import DecisionBrief, ToolRequest, UsageSummary
+from decisionflow.knowledge.embedding_model import FINGERPRINT
 from decisionflow.knowledge.indexing import Embedder
 from decisionflow.knowledge.retrieval import RetrievalService
 from decisionflow.llm.adapters import ProviderFailure, Result
 from decisionflow.llm.gate import Gate, Halt, owned, remaining, stop
+from decisionflow.mcp.client import ProjectMCP
 from decisionflow.persistence.checkpoints import checkpoint_saver
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import Job, LLMAttempt, ReportReview, ReportRevision
 from decisionflow.persistence.queue import Claim
 from decisionflow.research.fetch import FetchPolicy, SafeFetcher, Snapshot
-from decisionflow.research.tools import PersistedResearchTools
+from decisionflow.research.tools import KnowledgeSearch, PersistedResearchTools
 from decisionflow.services.context import ContextOverflow, assemble
 from decisionflow.services.conversation import record
 from decisionflow.services.reviews import REPORT_REVISION, current_revision
@@ -408,14 +410,15 @@ async def execute(
     durable = DurableRoles(database, claim, roles)
     if tools is None:
         policy = dict(config.get("knowledge_policy", {}))
-        fingerprint = policy.pop("fingerprint", None)
+        fingerprint = policy.pop("fingerprint", FINGERPRINT)
         knowledge_settings = database.settings.model_copy(update=policy)
-        retrieval = RetrievalService(
-            database,
-            knowledge_settings,
-            embedder,
-            **({"fingerprint": fingerprint} if fingerprint is not None else {}),
-        )
+        retrieval: KnowledgeSearch
+        if embedder is None:
+            retrieval = ProjectMCP(knowledge_settings, scope, fingerprint)
+        else:
+            retrieval = RetrievalService(
+                database, knowledge_settings, embedder, fingerprint=fingerprint
+            )
         if config["mode"] == "mock":
             tools = PersistedResearchTools(
                 database, scope, FixtureFetcher(), retrieval=retrieval, claim=claim

@@ -243,7 +243,7 @@ Maintain four separate concepts: raw messages, bounded conversation summary, app
 
 ## 8. MCP client and server
 
-Use the official `mcp` Python SDK v2. The first required transport is stdio: the worker launches a fixed local `uv run python -m decisionflow.mcp.server` command with a minimized environment. This works inside Codespaces, avoids another exposed port, and supports real discovery/execution integration tests. Keep stdout exclusively for protocol traffic; logs go to stderr.
+Use the official `mcp` Python SDK v2. The first required transport is stdio: the worker launches the installed Python interpreter with `-I -m decisionflow.mcp.server` and a minimized environment. This works inside Codespaces, avoids another exposed port, and supports real discovery/execution integration tests. Keep stdout exclusively for protocol traffic; logs go to stderr.
 
 Expose four typed tools delegating to the same application services used by the API:
 
@@ -456,7 +456,6 @@ uv run python -m decisionflow.cli init-checkpoints
 uv run python -m decisionflow.cli prepare-embeddings
 uv run uvicorn decisionflow.api.app:create_app --factory --host 0.0.0.0 --port 8000
 uv run python -m decisionflow.worker
-uv run python -m decisionflow.mcp.server
 uv run pytest -m 'not live and not embeddings'
 uv run pytest -m embeddings
 uv run ruff check .
@@ -465,7 +464,7 @@ uv run mypy src/decisionflow
 uv run python -m decisionflow.cli smoke-gemini
 ```
 
-Run API/worker in separate terminals or use `docker compose up --build api worker` after initialization. The MCP stdio command waits for protocol input; the worker normally launches it, and a documented CLI/client demo performs discovery. Compose services use `db` as the internal database hostname; host-terminal instructions use a separate localhost URL only where the database port is explicitly and privately mapped. Avoid ambiguous connection instructions.
+Run API/worker in separate terminals or use `docker compose up --build api worker` after initialization. The worker launches the MCP subprocess with run scope. The documented stdio integration test performs discovery and tool calls. Compose services use `db` as the internal database hostname; host-terminal instructions use a separate localhost URL only where the database port is explicitly and privately mapped. Avoid ambiguous connection instructions.
 
 The live smoke command requires an explicit live flag/config and announces its small call budget. Mock demos work without a Gemini key. Document volumes, shutdown, migration workflow and backup/restore; destructive volume deletion is an explicit operator action.
 
@@ -1227,3 +1226,24 @@ stale approval and review replay, revision publication after worker loss,
 quota resume, original budget exhaustion, memory provenance, migration
 backfill, and preservation of existing reviews. Ruff, formatting, strict mypy
 and whitespace checks passed.
+
+
+The third increment delivers local MCP stdio with the official SDK v2.3. The
+worker launches the installed interpreter in isolated mode, initializes and
+discovers the server, validates both schemas, and maps the allowlisted tool
+into LangChain. The three tools provide scoped knowledge search, paginated
+approved decisions, and bounded document excerpts. The production graph
+retrieves knowledge over MCP and retains the existing fenced provenance checks
+and replay-stable evidence collection. The child uses the configured local
+embedding cache and database connection. Startup, calls, output, and teardown
+are bounded, with typed research outcomes for transport and tool failures.
+
+Approved local ticket creation remains the final Phase 4 increment.
+
+Validation: the full suite passed with 365 tests on disposable PostgreSQL and
+the verified MiniLM cache. Real stdio coverage includes discovery and all three
+read tools, project isolation, approved-decision provenance, and a document
+citation produced by the production worker. The focused MCP suite also passed
+after adding two cases for child exit and malformed protocol frames (10 tests).
+Ruff, formatting, strict mypy, lock validation, package compatibility, and
+wheel/source builds passed.
