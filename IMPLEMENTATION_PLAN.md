@@ -1247,3 +1247,48 @@ citation produced by the production worker. The focused MCP suite also passed
 after adding two cases for child exit and malformed protocol frames (10 tests).
 Ruff, formatting, strict mypy, lock validation, package compatibility, and
 wheel/source builds passed.
+
+Phase 4 completed (2026-12-01): connected the final approved-action flow without
+adding further delivery stages. The fourth MCP tool, create_draft_ticket, delegates
+to a shared transactional service. The operator API explicitly selects one proposal
+from the exact approved report revision and calls the real stdio client. The server
+checks its bound project/run scope and locks the run while verifying current report
+approval and equality with the immutable proposal before committing a local draft.
+Pending/rejected reports, stale revisions and altered proposals cannot create tickets.
+Research graph roles continue to issue reads only; report approval creates no actions
+automatically. External issue publication remains disabled.
+
+Migration 0011 adds immutable local tickets and per-project operation records with
+exact report/review foreign keys. Ticket IDs are deterministic per report revision
+and proposal. Project-scoped operation keys replay the same result, conflicting keys
+fail, and different keys for one proposal still share one draft. The draft, operation
+record and audit event commit together; a lost MCP response can be retried safely.
+Downgrade refuses to discard saved tickets. Authenticated reads expose saved drafts.
+Proposal dependency IDs remain references into the brief, not automatically executed
+or materialized actions.
+
+Verified the existing separate memory candidate/approval boundary using a real
+revised-and-approved report: only the selected candidate becomes active and retains
+revision provenance. Added a clearly synthetic mock proposal and regenerated the
+three recommendation sample reports, making the local action flow usable without
+a Gemini key. README and workflow documentation describe the complete review,
+revision, local ticket and selected-memory flow and its replay/approval limits.
+
+The new integration checks exercise real MCP writes, pre-approval and rejection
+denial, exact-payload enforcement, stale revisions, concurrent keys, conflicting
+keys, lost-response API recovery, scope isolation, selected memory promotion and
+data-bearing downgrade protection. The built non-root/read-only/network-disabled
+container exposes the action API and discovers all four MCP tools over real stdio.
+Distribution and runtime builds, locked dependency compatibility, Ruff, formatting,
+strict mypy and synthetic report evaluation passed. No live Gemini calls, external
+research requests or embedding downloads were made.
+
+Final validation: all 372 tests passed against disposable PostgreSQL with the
+verified local embedding cache, including real MCP subprocess discovery/execution,
+review/revision restart recovery and the five approved-action integration checks.
+The first full run lost the six-second opt-in test lease during cold embedding
+startup while the image build competed for CPU; the isolated check and the full
+sequential rerun passed (372/372). This did not require weakening lease checks or
+changing inference behavior. The disposable database is separate from application
+data and was removed after validation. Changes remain uncommitted for review.
+Phase 4 is complete; only Phase 5 reliability/operational polish remains.

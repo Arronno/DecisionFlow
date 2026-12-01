@@ -199,6 +199,17 @@ class MockResearchRoles:
         project_evidence = isinstance(references, list) and any(
             isinstance(ref, dict) and ref.get("document_id") for ref in references
         )
+        proposed_tickets: list[JsonValue] = []
+        if decision["kind"] == "recommend":
+            proposed_tickets.append(
+                {
+                    "id": str(fixture_id("ticket-option-a")),
+                    "title": "Validate synthetic Option A",
+                    "body": "Synthetic local draft for testing the approved-action workflow.",
+                    "acceptance_criteria": ["Record the synthetic feature check result."],
+                    "dependency_ids": [],
+                }
+            )
         return {
             "question": context["question"],
             "scope": "Synthetic assessment of project evidence; not independent fact checking."
@@ -223,5 +234,6 @@ class MockResearchRoles:
                 else "Synthetic data only; no live research or model inference.",
                 *error_messages,
             ],
+            "proposed_tickets": proposed_tickets,
             "usage": context["budget_snapshot"],
         }

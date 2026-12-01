@@ -7,12 +7,14 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
-from decisionflow.domain.research import Abstention, Contract, Recommendation
+from decisionflow.domain.research import Abstention, Contract, DraftTicket, Recommendation
 from decisionflow.knowledge.retrieval import RetrievalHit
 
 MAX_RESULT_BYTES = 224_000
 MAX_CALLS = 8
-ToolName = Literal["search_knowledge_base", "retrieve_document", "list_project_decisions"]
+ToolName = Literal[
+    "search_knowledge_base", "retrieve_document", "list_project_decisions", "create_draft_ticket"
+]
 Failure = Literal["policy_denied", "invalid_tool", "source_unavailable", "timeout"]
 
 
@@ -81,6 +83,23 @@ class DecisionsResult(Contract):
     decisions: tuple[ApprovedDecision, ...] = Field(max_length=8)
 
 
+class TicketInput(ScopedInput):
+    run_id: UUID
+    revision: int = Field(ge=1, strict=True)
+    ticket: DraftTicket
+    operation_key: str = Field(pattern=r"^[A-Za-z0-9_-]{1,120}$")
+
+
+class TicketResult(Contract):
+    id: UUID
+    run_id: UUID
+    revision: int = Field(ge=1)
+    review_id: UUID
+    ticket: DraftTicket
+    created_at: AwareDatetime
+    status: Literal["local_draft"] = "local_draft"
+
+
 class ToolFailure(Contract):
     category: Failure
 
@@ -99,6 +118,11 @@ class ToolSpec:
 
 
 TOOLS: dict[str, ToolSpec] = {
+    "create_draft_ticket": ToolSpec(
+        "Create a local draft matching an approved report proposal; no external publication.",
+        TicketInput,
+        TicketResult,
+    ),
     "search_knowledge_base": ToolSpec(
         "Search indexed documents in the authorized project.", SearchInput, SearchResult
     ),

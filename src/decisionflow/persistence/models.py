@@ -109,6 +109,7 @@ class ReportReview(Identity, Base):
     feedback: Mapped[str] = mapped_column(String(1000))
     idempotency_key: Mapped[str] = mapped_column(String(120))
     __table_args__ = (
+        UniqueConstraint("id", "run_id", "project_id", "revision", name="review_ticket_scope"),
         ForeignKeyConstraint(["run_id", "project_id"], ["runs.id", "runs.project_id"]),
         ForeignKeyConstraint(
             ["run_id", "project_id", "revision"],
@@ -558,4 +559,47 @@ class ConversationSummary(Identity, Base):
             "version > 0 AND through_sequence > 0 AND octet_length(content) BETWEEN 1 AND 2000",
             name="summary_size",
         ),
+    )
+
+
+class LocalTicket(Identity, Base):
+    __tablename__ = "local_tickets"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    run_id: Mapped[UUID]
+    revision: Mapped[int]
+    proposal_id: Mapped[UUID]
+    review_id: Mapped[UUID]
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    __table_args__ = (
+        UniqueConstraint("id", "project_id", name="ticket_scope"),
+        UniqueConstraint("run_id", "revision", "proposal_id", name="ticket_proposal"),
+        ForeignKeyConstraint(
+            ["run_id", "project_id", "revision"],
+            ["report_revisions.run_id", "report_revisions.project_id", "report_revisions.revision"],
+        ),
+        ForeignKeyConstraint(
+            ["review_id", "run_id", "project_id", "revision"],
+            [
+                "report_reviews.id",
+                "report_reviews.run_id",
+                "report_reviews.project_id",
+                "report_reviews.revision",
+            ],
+        ),
+        CheckConstraint(
+            "revision > 0 AND octet_length(payload::text) <= 120000", name="ticket_size"
+        ),
+    )
+
+
+class TicketOperation(Identity, Base):
+    __tablename__ = "ticket_operations"
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    operation_key: Mapped[str] = mapped_column(String(120))
+    ticket_id: Mapped[UUID]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["ticket_id", "project_id"], ["local_tickets.id", "local_tickets.project_id"]
+        ),
+        UniqueConstraint("project_id", "operation_key", name="ticket_operation_key"),
     )

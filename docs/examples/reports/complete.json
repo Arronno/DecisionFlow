@@ -85,7 +85,17 @@
     "Synthetic data only; no live research or model inference."
   ],
   "implementation_steps": [],
-  "proposed_tickets": [],
+  "proposed_tickets": [
+    {
+      "id": "3f2b60f3-e30a-582c-b982-a795531d9b07",
+      "title": "Validate synthetic Option A",
+      "body": "Synthetic local draft for testing the approved-action workflow.",
+      "acceptance_criteria": [
+        "Record the synthetic feature check result."
+      ],
+      "dependency_ids": []
+    }
+  ],
   "usage": {
     "physical_attempts": 0,
     "reserved_input_tokens": 0,

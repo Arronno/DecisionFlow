@@ -4,14 +4,19 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import Field
 from sqlalchemy import select
 
 from decisionflow.api.projects import database_for
 from decisionflow.api.runs import Key, RunInput
-from decisionflow.domain.research import DecisionBrief
+from decisionflow.domain.research import Contract, DecisionBrief
+from decisionflow.knowledge.embedding_model import FINGERPRINT
+from decisionflow.mcp.client import ProjectMCP
+from decisionflow.mcp.contracts import MCPToolFailure, TicketInput, TicketResult
 from decisionflow.persistence.database import Database
-from decisionflow.persistence.models import ReportReview, ReportRevision, Run
-from decisionflow.services import reviews, runs
+from decisionflow.persistence.models import LocalTicket, ReportReview, ReportRevision, Run
+from decisionflow.services import reviews, runs, tickets
+from decisionflow.workflow.contracts import ExecutionScope
 
 router = APIRouter(prefix="/api/v1/research/runs", tags=["research runs"])
 
@@ -132,3 +137,67 @@ async def resume(run_id: UUID, project_id: UUID, request: Request, key: Key) -> 
     except runs.RunConflict as exc:
         raise HTTPException(409, str(exc)) from None
     return {"id": str(run.id), "status": run.status}
+
+
+class TicketSelection(Contract):
+    revision: int = Field(ge=1, strict=True)
+    proposal_id: UUID
+
+
+@router.post("/{run_id}/tickets", response_model=TicketResult)
+async def create_ticket(
+    run_id: UUID, project_id: UUID, payload: TicketSelection, request: Request, key: Key
+) -> TicketResult:
+    database = database_for(request)
+    run = await research_run(database, project_id, run_id)
+    async with database.sessions() as session:
+        stored = await session.get(ReportRevision, (run_id, project_id, payload.revision))
+    if stored is None:
+        raise HTTPException(404, "Report revision not found")
+    brief = DecisionBrief.model_validate(stored.report)
+    proposal = next(
+        (ticket for ticket in brief.proposed_tickets if ticket.id == payload.proposal_id), None
+    )
+    if proposal is None:
+        raise HTTPException(404, "Proposed ticket not found")
+    client = ProjectMCP(
+        database.settings,
+        ExecutionScope(project_id=project_id, thread_id=run.thread_id, run_id=run_id),
+        FINGERPRINT,
+    )
+    try:
+        result = await client.call(
+            "create_draft_ticket",
+            TicketInput(
+                project_id=project_id,
+                run_id=run_id,
+                revision=payload.revision,
+                ticket=proposal,
+                operation_key=key,
+            ).model_dump(mode="json"),
+        )
+    except MCPToolFailure as exc:
+        if exc.category in ("policy_denied", "invalid_tool"):
+            raise HTTPException(
+                409, "Ticket requires current approval and a matching operation key"
+            ) from None
+        raise HTTPException(
+            503, "Local ticket service unavailable; retry with the same key"
+        ) from None
+    return TicketResult.model_validate(result)
+
+
+@router.get("/{run_id}/tickets", response_model=list[TicketResult])
+async def local_tickets(run_id: UUID, project_id: UUID, request: Request) -> list[TicketResult]:
+    database = database_for(request)
+    await research_run(database, project_id, run_id)
+    async with database.sessions() as session:
+        rows = (
+            await session.scalars(
+                select(LocalTicket)
+                .where(LocalTicket.project_id == project_id, LocalTicket.run_id == run_id)
+                .order_by(LocalTicket.created_at, LocalTicket.id)
+                .limit(100)
+            )
+        ).all()
+    return [tickets.result(item) for item in rows]

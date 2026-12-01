@@ -37,10 +37,11 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 4 is underway. Operators can approve, reject, or request revisions to
-research reports through the API. Reviews resume the worker's durable checkpoint and retain an
-audit record. Earlier milestones delivered document ingestion, local retrieval,
-citations, operator-approved memory, and bounded conversation context.
+**Status:** Phase 4 complete. Operators can approve, reject, or request revisions,
+then explicitly materialize selected local ticket drafts through MCP. Approved
+reports can also supply provenance for separately selected and approved memories.
+Reviews resume durable checkpoints; local actions retain exact revision provenance
+and replay protection. Phase 5 covers operational hardening and final polish.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 
@@ -397,17 +398,67 @@ the original allowance before a revision succeeds.
 See [durable execution](docs/research-workflow.md#durable-worker-and-api) for recovery,
 quota resume, budget accounting, and the distinction between mock and live research.
 
+## Approved local actions
+
+Apply `uv run alembic upgrade head` before starting the API/worker (migration
+`0011_local_tickets`). If default runtime grants are not configured, re-run
+`init-runtime-role` after migrating.
+
+After an approval review has finished and the run status is `approved`, select a
+proposal ID from that exact report revision. Create one local ticket at a time:
+
+```bash
+curl -X POST "$API_URL/api/v1/research/runs/$RUN_ID/tickets?project_id=$PROJECT_ID" \
+  -H "Authorization: Bearer $OPERATOR_API_TOKEN" \
+  -H 'Idempotency-Key: selected-ticket-1' \
+  -H 'Content-Type: application/json' \
+  -d "{\"revision\":1,\"proposal_id\":\"$PROPOSAL_ID\"}"
+```
+
+The API calls `create_draft_ticket` over real MCP stdio. The server rechecks the
+current approval, project/run scope, and exact proposal contents in the write
+transaction. Pending/rejected reports and superseded revisions are denied.
+Report approval alone creates no tickets or memories. The mock workflow includes
+one clearly synthetic proposal when it recommends an option, so this flow can be
+tried without a live Gemini key.
+
+The result contains the local ticket `id`, original proposal under `ticket`,
+`revision`, `review_id`, timestamp and `status: local_draft`. Creation/replay returns
+200. Read saved drafts with
+`GET /api/v1/research/runs/{run_id}/tickets?project_id={project_id}`. Reads require
+the operator token and return at most 100 drafts. Proposal dependency IDs remain
+references to proposals in the approved brief; saving a draft does not execute
+those dependencies or create other proposals automatically.
+
+Retry a failed/lost response using the same idempotency key. Different keys for
+the same proposal still return the same deterministic ticket ID. Reusing a key
+for a different ticket returns 409. Approval/payload conflicts also return 409;
+transport failures return 503 and can be retried with the original key. Local
+tickets and operation records are immutable, with revision/review foreign keys
+and a transactional audit event. Downgrade refuses to silently discard saved drafts.
+
+For reusable memory, explicitly propose only the chosen content through
+`POST /api/v1/projects/{project_id}/memories` with `kind: decision` (or
+`research_summary`/`recommendation`) and `source_run_id`. Then approve that candidate
+through `POST /api/v1/projects/{project_id}/memories/{memory_id}/decision`. The
+candidate binds to the current report revision and cannot activate from an
+unapproved or stale revision. Preferences still come directly from the operator.
+
+These actions save local drafts and project memory. No external issue publication
+or external MCP write adapter is configured.
+
 ## Local MCP tools
 
 The research worker launches the installed DecisionFlow MCP server over stdio
 when it needs project knowledge. No additional service or port is required.
-The server provides three project-scoped tools:
+The server provides four project-scoped tools:
 
 | Tool | Result |
 | --- | --- |
 | `search_knowledge_base` | Up to four ranked chunks with scores and source locators |
 | `retrieve_document` | Up to 4,000 characters from a document segment, optionally selected by page or heading |
 | `list_project_decisions` | Up to eight approved report decisions per page with their revision and review IDs |
+| `create_draft_ticket` | Save an exact proposal from the approved revision as a replay-safe local draft |
 
 The worker supplies the project, run, and database settings to the subprocess.
 Tool arguments must match that project scope. The worker validates returned

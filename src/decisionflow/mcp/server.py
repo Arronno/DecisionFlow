@@ -1,4 +1,4 @@
-"""Read-only, project/run-scoped MCP server over stdio."""
+"""Project/run-scoped MCP tools with approval-gated local writes over stdio."""
 
 import asyncio
 import json
@@ -30,11 +30,13 @@ from decisionflow.mcp.contracts import (
     ScopedInput,
     SearchInput,
     SearchResult,
+    TicketInput,
     bounded_result,
 )
 from decisionflow.persistence.database import Database
 from decisionflow.persistence.models import ReportReview, ReportRevision, Run
-from decisionflow.services.runs import ScopedNotFound
+from decisionflow.services import tickets
+from decisionflow.services.runs import RunConflict, ScopedNotFound
 from decisionflow.workflow.contracts import ExecutionScope
 
 SEGMENTS = TypeAdapter(list[Segment])
@@ -60,6 +62,10 @@ class ProjectTools:
             )
         if run is None:
             raise MCPToolFailure("policy_denied")
+        if isinstance(request, TicketInput):
+            if request.run_id != self.scope.run_id:
+                raise MCPToolFailure("policy_denied")
+            return await tickets.create(self.database, request)
         if isinstance(request, SearchInput):
             hits = await self.retrieval.search(
                 self.scope.project_id,
@@ -162,7 +168,7 @@ def build_server(tools: ProjectTools, timeout: float) -> Server[Any]:
             description=spec.description,
             input_schema=spec.inputs.model_json_schema(),
             output_schema=spec.output.model_json_schema(),
-            annotations=types.ToolAnnotations(read_only_hint=True),
+            annotations=types.ToolAnnotations(read_only_hint=name != "create_draft_ticket"),
         )
         for name, spec in TOOLS.items()
     }
@@ -197,8 +203,10 @@ def build_server(tools: ProjectTools, timeout: float) -> Server[Any]:
                 data = (await tools.invoke(request)).model_dump(mode="json")
                 bounded_result(data)
             return types.CallToolResult(content=[], structured_content=data)
-        except ScopedNotFound:
+        except (ScopedNotFound, PermissionError):
             failure = MCPToolFailure("policy_denied")
+        except RunConflict:
+            failure = MCPToolFailure("invalid_tool")
         except DocumentError as exc:
             failure = MCPToolFailure(
                 "timeout"
