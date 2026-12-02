@@ -37,11 +37,12 @@
 Multi-agent research and decision support with evidence-linked reports, bounded
 Gemini workflows, and human review.
 
-**Status:** Phase 4 complete. Operators can approve, reject, or request revisions,
-then explicitly materialize selected local ticket drafts through MCP. Approved
-reports can also supply provenance for separately selected and approved memories.
-Reviews resume durable checkpoints; local actions retain exact revision provenance
-and replay protection. Phase 5 covers operational hardening and final polish.
+**Status:** Planned implementation complete (Phases 1–5). Research, local document
+retrieval, durable review/revision, explicit ticket and memory actions, and
+context-aware follow-ups are implemented. Final acceptance includes the complete
+mock container flow, backup/restore, dependency audit and resource measurements.
+See the [operations runbook](docs/operations.md) for startup and the executable demo,
+and [architecture decisions](docs/architecture-decisions.md) for scope and tradeoffs.
 Live Gemini access has not been tested against a real key. See the
 [implementation plan](IMPLEMENTATION_PLAN.md) for the approved architecture.
 

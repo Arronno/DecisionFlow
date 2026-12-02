@@ -230,3 +230,6 @@ uploads/
 
 # Generated Graphify outputs stay local.
 /graphify-out/
+
+# Local coordinated backups contain application data.
+/backups/

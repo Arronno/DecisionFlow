@@ -1292,3 +1292,45 @@ sequential rerun passed (372/372). This did not require weakening lease checks o
 changing inference behavior. The disposable database is separate from application
 data and was removed after validation. Changes remain uncommitted for review.
 Phase 4 is complete; only Phase 5 reliability/operational polish remains.
+
+Phase 5 completed (2026-12-02) as one final milestone. Reviewed the existing recovery,
+cancellation, heartbeat, quota, malformed-MCP, approval and isolation coverage rather
+than introducing extra delivery stages. Added a read-only sanitized doctor command
+for database/checkpoint/vector readiness, upload writability and verified local
+cache status. It exposes no connection strings or exception details and makes no
+model/download requests. Two new tests cover healthy/unready diagnostics and secret
+exclusion. CI now audits locked dependencies with the installed uv OSV audit command;
+the point-in-time audit found no known vulnerabilities/adverse statuses in 107
+packages. Existing lint/type/test/build checks remain quota-free.
+
+Added scripts/demo.py to drive the actual authenticated API and worker through a
+new project, optional document extraction/indexing, cited report, exact approval,
+selected ticket, selected memory promotion and a context-aware follow-up. It never
+sends live authorization and retains its own demo data for inspection. The script
+asserts a document citation when documents are requested. Updated README status,
+added a deployment/recovery/backup runbook and concise architecture decisions, and
+ignored local backup output. No migrations, runtime dependencies, external action
+adapters or paid deployment were added.
+
+Final acceptance: all 374 tests passed with disposable PostgreSQL and the verified
+local model cache, including real MCP stdio. Ruff, formatting and strict mypy passed;
+the runtime image built from locked dependencies. The complete document-backed
+mock demo passed in API/worker/database containers with read-only application roots,
+shared uploads and read-only weights, totaling two CPU quotas. It used eight
+synthetic role attempts, one local ticket and one explicitly selected active memory;
+the later run retained both memory and previous-turn context. No Gemini requests or
+model downloads were made. A fresh custom-format database restore preserved report,
+ticket, memory/evidence and checkpoint counts (31 checkpoints), and upload hashes
+matched after restoring the coordinated upload snapshot. Doctor passed on both
+original and restored stacks. The validation database/volumes are disposable and
+separate from application data.
+
+Sixty container samples observed individual API/worker/database memory maxima of
+195.3/535.4/225.2 MiB respectively (955.9 MiB summed maxima), including MCP children.
+This was a small mock workload with resource quotas on a shared host; sampled
+measurements may miss brief peaks and do not establish general production capacity.
+The operations guide records these limits and the restore procedure. Live-key
+Gemini verification remains explicitly opt-in/unperformed; public multi-user hosting,
+external writes and broad semantic-quality guarantees remain outside the accepted
+scope. The five planned implementation phases are complete, pending user review
+and commit of the final milestone.

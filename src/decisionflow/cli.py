@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -19,6 +20,14 @@ from decisionflow.worker import process_claim
 
 async def execute(args: argparse.Namespace) -> None:
     settings = Settings()
+    if args.command == "doctor":
+        from decisionflow.operations import diagnose
+
+        result = await diagnose(settings)
+        print(json.dumps(result, sort_keys=True))
+        if not result["database_ready"] or not result["uploads_writable"]:
+            raise SystemExit(1)
+        return
     if args.command == "prepare-embeddings":
         from decisionflow.knowledge.embedding_model import prepare
 
@@ -80,6 +89,7 @@ async def execute(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("doctor", help="Read-only sanitized readiness diagnostics")
     commands.add_parser("prepare-embeddings")
     commands.add_parser("init-checkpoints")
     commands.add_parser("init-runtime-role")
