@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -120,6 +120,13 @@ class Settings(BaseSettings):
     knowledge_timeout_seconds: float = Field(default=15, gt=0, le=60)
 
     external_actions_enabled: Literal[False] = False
+
+    @field_validator("external_actions_enabled", mode="before")
+    @classmethod
+    def parse_disabled_actions(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().lower() == "false":
+            return False
+        return value
 
     @model_validator(mode="after")
     def require_gemini_key(self) -> Self:

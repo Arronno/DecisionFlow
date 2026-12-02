@@ -52,6 +52,32 @@ API. The research worker retrieves project knowledge through local MCP stdio.
 Operator-approved memory and report review are available. GitHub Codespaces is
 optional. Exact installed versions are in [uv.lock](uv.lock).
 
+## Start locally
+
+With uv and Docker installed, run this from the repository:
+
+```bash
+./start.sh
+```
+
+The launcher syncs locked dependencies, creates `.env` with a generated operator
+token if missing, starts the local PostgreSQL service, applies migrations and
+initializes checkpoints/runtime grants, then runs the API and worker together.
+It preserves existing configuration. Open `http://127.0.0.1:8000/health` to check
+liveness; protected API endpoints require the token saved in `.env`.
+Ctrl+C stops both application processes and leaves the database/data intact.
+Use `./start.sh --port 8001` to choose a different API port. To stop PostgreSQL too,
+run `docker compose -f compose.yaml -f compose.local.yaml stop db`.
+
+This launcher targets the local Compose database and expects the runtime
+`DATABASE_URL` to use `decisionflow_app` with the matching
+`DATABASE_RUNTIME_PASSWORD`. Custom administrator credentials can be supplied with
+`MIGRATION_DATABASE_URL`; existing database passwords are not reset automatically.
+The default mode is mock. Model weights are not downloaded on startup; if needed,
+prepare them once with `uv run python -m decisionflow.cli prepare-embeddings`.
+Advanced manual startup and the complete demo are in the
+[operations runbook](docs/operations.md).
+
 ## Mock research workflow
 
 Run the executable graph without a database, API key, or network access:

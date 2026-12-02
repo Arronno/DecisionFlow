@@ -67,3 +67,12 @@ def test_validation_error_does_not_display_key(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(ValidationError) as exc:
         Settings()
     assert dummy_key not in str(exc.value)
+
+
+def test_example_dotenv_loads_and_external_writes_stay_disabled(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[2]
+    (tmp_path / ".env").write_text((root / ".env.example").read_text())
+    assert Settings().external_actions_enabled is False
+    monkeypatch.setenv("EXTERNAL_ACTIONS_ENABLED", "true")
+    with pytest.raises(ValidationError):
+        Settings()
