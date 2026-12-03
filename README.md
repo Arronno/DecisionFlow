@@ -2,6 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)
 ![Uvicorn](https://img.shields.io/badge/Uvicorn-4051B5?style=flat-square&logo=python&logoColor=white)
 ![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white)
 ![pydantic-settings](https://img.shields.io/badge/pydantic_settings-E92063?style=flat-square&logo=pydantic&logoColor=white)
@@ -62,11 +63,11 @@ With uv and Docker installed, run this from the repository:
 
 The launcher syncs locked dependencies, creates `.env` with a generated operator
 token if missing, starts the local PostgreSQL service, applies migrations and
-initializes checkpoints/runtime grants, then runs the API and worker together.
-It preserves existing configuration. Open `http://127.0.0.1:8000/health` to check
-liveness; protected API endpoints require the token saved in `.env`.
-Ctrl+C stops both application processes and leaves the database/data intact.
-Use `./start.sh --port 8001` to choose a different API port. To stop PostgreSQL too,
+initializes checkpoints/runtime grants, then runs the browser UI, API and worker together.
+It preserves existing configuration. Open **http://127.0.0.1:8501** and enter the operator token saved in `.env`.
+The API stays at `http://127.0.0.1:8000`; `/health` checks its liveness.
+Ctrl+C stops all three application processes and leaves the database/data intact.
+Use `./start.sh --port 8001 --ui-port 8502` to choose different ports. To stop PostgreSQL too,
 run `docker compose -f compose.yaml -f compose.local.yaml stop db`.
 
 This launcher targets the local Compose database and expects the runtime
@@ -945,3 +946,31 @@ requires explicit export/removal rather than silently discarding it.
 
 Phase 3 end-to-end validation and the small labeled local retrieval check are
 explained in [knowledge and continuity validation](docs/knowledge-evaluation.md).
+
+
+## Minimal browser workspace
+
+`./start.sh` now starts Streamlit alongside the API and worker. Open
+**http://127.0.0.1:8501** (in Codespaces, privately forward port **8501**).
+Enter your `OPERATOR_API_TOKEN` from `.env` in the password field. The UI sends
+requests through the existing authenticated API; it does not expose the server's
+stored token automatically. Keep the UI local/private.
+
+Create/select a project, enter a question and start research. The selected run's
+status refreshes every three seconds. View its report, evidence and JSON download,
+then approve, reject or request a revision with feedback. Approved proposals can
+be saved as local ticket drafts. Refresh the workspace to update history or start
+a follow-up on a resolved conversation. History shows the latest 100 projects/runs.
+Gemini research and revisions require explicit usage confirmation; mock mode uses
+synthetic assessments. The UI also offers quota resume. It does not upload/index
+documents or manage memory candidates; those API/demo flows remain available.
+
+For separate UI startup against the default API:
+
+```bash
+uv run streamlit run src/decisionflow/ui/app.py --server.address 127.0.0.1 \
+  --server.port 8501 --server.headless true --browser.gatherUsageStats false
+```
+
+Set `DECISIONFLOW_API_URL` in the UI process environment for another trusted
+backend address. The launcher supplies its selected API port automatically.

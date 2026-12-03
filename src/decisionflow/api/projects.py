@@ -75,3 +75,23 @@ async def create_thread(project_id: UUID, payload: ThreadInput, request: Request
     except projects.ProjectNotFound:
         raise HTTPException(404, "Project not found") from None
     return ThreadOutput.model_validate(thread)
+
+
+@router.get("", response_model=list[ProjectOutput])
+async def list_projects(request: Request, offset: int = 0, limit: int = 50) -> list[ProjectOutput]:
+    from sqlalchemy import select
+
+    from decisionflow.persistence.models import Project
+
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(422, "Invalid project page")
+    async with database_for(request).sessions() as session:
+        rows = (
+            await session.scalars(
+                select(Project)
+                .order_by(Project.created_at.desc(), Project.id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+    return [ProjectOutput.model_validate(row) for row in rows]

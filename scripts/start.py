@@ -102,7 +102,7 @@ async def stop(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
-async def serve(port: int) -> None:
+async def serve(port: int, ui_port: int = 8501) -> None:
     import sys
 
     stopped = asyncio.Event()
@@ -126,11 +126,35 @@ async def serve(port: int) -> None:
                 "--no-access-log",
             ],
             [sys.executable, "-m", "decisionflow.worker"],
+            [
+                sys.executable,
+                "-m",
+                "streamlit",
+                "run",
+                str(ROOT / "src/decisionflow/ui/app.py"),
+                "--server.address",
+                "127.0.0.1",
+                "--server.port",
+                str(ui_port),
+                "--server.headless",
+                "true",
+                "--browser.gatherUsageStats",
+                "false",
+            ],
         ):
             children.append(
-                await asyncio.create_subprocess_exec(*args, cwd=ROOT, start_new_session=True)
+                await asyncio.create_subprocess_exec(
+                    *args,
+                    cwd=ROOT,
+                    start_new_session=True,
+                    env={**os.environ, "DECISIONFLOW_API_URL": f"http://127.0.0.1:{port}"},
+                )
             )
-        print(f"API: http://127.0.0.1:{port} | Worker started | Ctrl+C stops both.", flush=True)
+        print(
+            f"Open UI: http://127.0.0.1:{ui_port} | API: http://127.0.0.1:{port} "
+            "| Ctrl+C stops all.",
+            flush=True,
+        )
         print(
             "Database is retained. Token is in .env; API docs require bearer authentication.",
             flush=True,
@@ -141,13 +165,13 @@ async def serve(port: int) -> None:
         signal_task.cancel()
         await asyncio.gather(signal_task, return_exceptions=True)
         if not stopped.is_set():
-            raise StartupError("API or worker exited; stopped the other process")
+            raise StartupError("An application process exited; stopped API, worker and UI")
     finally:
         await asyncio.gather(*(stop(child) for child in children))
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def start(port: int) -> None:
+async def start(port: int, ui_port: int = 8501) -> None:
     import sys
 
     if shutil.which("docker") is None:
@@ -170,15 +194,20 @@ async def start(port: int) -> None:
     for operation in ("init-checkpoints", "init-runtime-role"):
         await command(sys.executable, "-m", "decisionflow.cli", operation, env=admin_env)
     settings.upload_directory.mkdir(parents=True, exist_ok=True)
-    await serve(port)
+    await serve(port, ui_port)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000, choices=range(1, 65536), metavar="PORT")
+    parser.add_argument(
+        "--ui-port", type=int, default=8501, choices=range(1, 65536), metavar="PORT"
+    )
     args = parser.parse_args()
+    if args.port == args.ui_port:
+        parser.error("API and UI ports must differ")
     try:
-        asyncio.run(start(args.port))
+        asyncio.run(start(args.port, args.ui_port))
     except KeyboardInterrupt:
         pass
     except StartupError as exc:

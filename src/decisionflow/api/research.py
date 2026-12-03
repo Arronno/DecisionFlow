@@ -201,3 +201,39 @@ async def local_tickets(run_id: UUID, project_id: UUID, request: Request) -> lis
             )
         ).all()
     return [tickets.result(item) for item in rows]
+
+
+@router.get("")
+async def list_research_runs(
+    project_id: UUID, request: Request, offset: int = 0, limit: int = 50
+) -> list[dict[str, Any]]:
+    from decisionflow.persistence.models import Project
+
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(422, "Invalid run page")
+    async with database_for(request).sessions() as session:
+        if await session.get(Project, project_id) is None:
+            raise HTTPException(404, "Project not found")
+        rows = (
+            await session.scalars(
+                select(Run)
+                .where(
+                    Run.project_id == project_id,
+                    Run.effective_config["workflow"].astext == "research",
+                )
+                .order_by(Run.created_at.desc(), Run.id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+    return [
+        {
+            "id": str(row.id),
+            "question": row.question,
+            "status": row.status,
+            "thread_id": str(row.thread_id),
+            "created_at": row.created_at,
+            "revision": reviews.current_revision(row),
+        }
+        for row in rows
+    ]

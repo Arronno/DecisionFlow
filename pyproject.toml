@@ -24,6 +24,7 @@ dependencies = [
     "pydantic-settings>=2.16.2,<3",
     "pypdf>=6,<8",
     "sqlalchemy[asyncio]>=2.1.8,<3",
+    "streamlit>=1.50,<2",
     "tokenizers>=0.21,<1",
     "uvicorn>=0.41,<1",
 ]

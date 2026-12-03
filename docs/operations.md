@@ -10,11 +10,12 @@ verification in this release.
 ## Start and check
 
 For the default local setup, run `./start.sh` from the repository. It manages
-configuration/bootstrap and supervises API/worker shutdown; uv and Docker are
+configuration/bootstrap and supervises UI/API/worker shutdown; uv and Docker are
 prerequisites. Ctrl+C preserves the database. `--port` changes the API port.
 The launcher reads dotenv as configuration, never executes it as shell code, and
 keeps administrator connection overrides confined to initialization subprocesses.
-The commands below remain available for custom deployments and troubleshooting.
+Open http://127.0.0.1:8501 and enter the operator token from `.env`.
+Use `--ui-port` to change its port. The commands below remain available for custom deployments and troubleshooting.
 
 Follow the README's database/runtime-role setup, then use separate terminals:
 
