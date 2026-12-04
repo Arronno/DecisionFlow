@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="1130" viewBox="0 0 1520 1130" role="img" aria-labelledby="title desc">
+<title id="title">DecisionFlow architecture</title>
+<desc id="desc">An operator uses Streamlit and the authenticated FastAPI service. PostgreSQL jobs drive a LangGraph worker with optional Gemini and bounded external source fetching. Reports pause for human review. MCP provides scoped retrieval and approved local ticket creation. Document extraction and local embeddings feed PostgreSQL and pgvector, which also hold checkpoints, evidence, approved memory and local drafts.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#0b1224"/><stop offset="1" stop-color="#172139"/></linearGradient>
+  <linearGradient id="worker" x2="1" y2="1"><stop stop-color="#162d42"/><stop offset="1" stop-color="#14293a"/></linearGradient>
+  <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dy="5" stdDeviation="8" flood-color="#000" flood-opacity=".18"/></filter>
+
+<marker id="cyan" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#43d9e8"/></marker>
+<marker id="blue" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#6ba6ff"/></marker>
+<marker id="purple" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#bb9aff"/></marker>
+<marker id="orange" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#ffbb70"/></marker>
+<marker id="green" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#6ee7b7"/></marker>
+<marker id="muted" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M0 0 L9 4.5 L0 9Z" fill="#7286a3"/></marker>
+</defs><rect width="1520" height="1130" rx="24" fill="url(#bg)"/>
+<text x="60" y="65" fill="#f8faff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="40" font-weight="750">DecisionFlow</text>
+<text x="60" y="99" fill="#aebed6" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="20" font-weight="400">From a research question to an evidence-linked decision — with human approval.</text>
+<text x="60" y="143" fill="#6ba6ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">01 / INTERACT</text>
+<text x="700" y="143" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">02 / AUTHORIZE &amp; DISPATCH</text>
+<rect x="60" y="170" width="240" height="130" rx="18" fill="#162239" stroke="#6ba6ff" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="82" y="192" width="30" height="4" rx="2" fill="#6ba6ff"/>
+<text x="82" y="225" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Operator</text>
+<text x="82" y="252" fill="#6ba6ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Ask · review · continue</text>
+<text x="82" y="283" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Token-gated access</text>
+<rect x="360" y="170" width="280" height="130" rx="18" fill="#162239" stroke="#6ba6ff" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="382" y="192" width="30" height="4" rx="2" fill="#6ba6ff"/>
+<text x="382" y="225" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Streamlit UI</text>
+<text x="382" y="252" fill="#6ba6ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Browser workspace</text>
+<text x="382" y="283" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Projects, reports and actions</text>
+<rect x="700" y="170" width="330" height="130" rx="18" fill="#162239" stroke="#43d9e8" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="722" y="192" width="30" height="4" rx="2" fill="#43d9e8"/>
+<text x="722" y="225" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">FastAPI</text>
+<text x="722" y="252" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Authenticated, project-scoped API</text>
+<text x="722" y="283" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Validation + idempotency keys</text>
+<rect x="1110" y="170" width="350" height="130" rx="18" fill="#162239" stroke="#43d9e8" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="1132" y="192" width="30" height="4" rx="2" fill="#43d9e8"/>
+<text x="1132" y="225" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Durable job queue</text>
+<text x="1132" y="252" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">PostgreSQL — no extra broker</text>
+<text x="1132" y="283" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Leases, heartbeats and retries</text>
+<path d="M300 235 H360" fill="none" stroke="#6ba6ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)" marker-start="url(#blue)"/>
+<path d="M640 235 H700" fill="none" stroke="#6ba6ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)" marker-start="url(#blue)"/>
+<path d="M1030 235 H1110" fill="none" stroke="#43d9e8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#cyan)"/>
+<text x="1050" y="220" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="12" font-weight="400">enqueue</text>
+<path d="M1285 300 V400" fill="none" stroke="#43d9e8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#cyan)"/>
+<text x="1300" y="355" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400">claim job</text>
+<text x="700" y="378" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">03 / RESEARCH &amp; RECOVER</text>
+<rect x="700" y="400" width="760" height="245" rx="18" fill="url(#worker)" stroke="#6ee7b7" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="722" y="422" width="30" height="4" rx="2" fill="#6ee7b7"/>
+<text x="722" y="455" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Worker + LangGraph</text>
+<text x="722" y="482" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Typed research roles · durable checkpoints · bounded execution</text>
+<rect x="724" y="509" width="153" height="45" rx="10" fill="#204639" stroke="#6ee7b7" stroke-opacity=".45"/>
+<text x="742" y="538" fill="#d7fff0" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="17" font-weight="600">Plan</text>
+<path d="M877 531 H901" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#green)"/>
+<rect x="904" y="509" width="153" height="45" rx="10" fill="#204639" stroke="#6ee7b7" stroke-opacity=".45"/>
+<text x="922" y="538" fill="#d7fff0" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="17" font-weight="600">Analyze</text>
+<path d="M1057 531 H1081" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#green)"/>
+<rect x="1084" y="509" width="153" height="45" rx="10" fill="#204639" stroke="#6ee7b7" stroke-opacity=".45"/>
+<text x="1102" y="538" fill="#d7fff0" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="17" font-weight="600">Verify</text>
+<path d="M1237 531 H1261" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#green)"/>
+<rect x="1264" y="509" width="153" height="45" rx="10" fill="#204639" stroke="#6ee7b7" stroke-opacity=".45"/>
+<text x="1282" y="538" fill="#d7fff0" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="17" font-weight="600">Synthesize</text>
+<text x="724" y="589" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="17" font-weight="400">Gather evidence, compare alternatives, then verify claims before synthesis.</text>
+<text x="724" y="620" fill="#a6cdbd" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400">Budgets, timeouts and replay guards; waiting for review releases the lease.</text>
+<rect x="360" y="420" width="280" height="130" rx="18" fill="#162239" stroke="#bb9aff" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="382" y="442" width="30" height="4" rx="2" fill="#bb9aff"/>
+<text x="382" y="475" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Gemini / mock</text>
+<text x="382" y="502" fill="#bb9aff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Shared role adapter</text>
+<text x="382" y="533" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Gemini only with live opt-in</text>
+<path d="M700 467 H640" fill="none" stroke="#bb9aff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)" marker-start="url(#purple)" stroke-dasharray="7 7"/>
+<rect x="60" y="420" width="240" height="130" rx="18" fill="#162239" stroke="#ffbb70" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="82" y="442" width="30" height="4" rx="2" fill="#ffbb70"/>
+<text x="82" y="475" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Source fetching</text>
+<text x="82" y="502" fill="#ffbb70" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Approved URL sources</text>
+<text x="82" y="533" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Safe, bounded URL fetches</text>
+<path d="M300 500 H315 V575 H700" fill="none" stroke="#ffbb70" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#orange)"/>
+<text x="360" y="566" fill="#ffbb70" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="400">source evidence</text>
+<rect x="360" y="600" width="280" height="105" rx="18" fill="#162239" stroke="#ffbb70" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="382" y="622" width="30" height="4" rx="2" fill="#ffbb70"/>
+<text x="382" y="655" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Human review</text>
+<text x="382" y="682" fill="#ffbb70" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Approve · reject · revise</text>
+<path d="M700 615 H670 V653 H640" fill="none" stroke="#ffbb70" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#orange)"/>
+<path d="M360 653 H35 V335 H500 V300" fill="none" stroke="#ffbb70" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#orange)" stroke-dasharray="7 7"/>
+<text x="65" y="326" fill="#ffbb70" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400">Return the draft to the operator; explicitly select any approved action.</text>
+<text x="60" y="769" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">04 / LOCAL KNOWLEDGE</text>
+<text x="700" y="769" fill="#bb9aff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">05 / SCOPED TOOLS</text>
+<text x="1110" y="769" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13" font-weight="700">06 / PERSISTENCE</text>
+<rect x="60" y="790" width="570" height="190" rx="18" fill="#162239" stroke="#6ee7b7" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="82" y="812" width="30" height="4" rx="2" fill="#6ee7b7"/>
+<text x="82" y="845" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">Document pipeline</text>
+<text x="82" y="872" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Queued ingestion and indexing jobs</text>
+<text x="82" y="903" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Markdown / TXT / PDF → bounded text extraction</text>
+<text x="82" y="928" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Exact chunks + locators → cached local CPU embeddings</text>
+<text x="82" y="953" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Pinned MiniLM / ONNX · 384-dimensional normalized vectors</text>
+<rect x="700" y="790" width="330" height="190" rx="18" fill="#162239" stroke="#bb9aff" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="722" y="812" width="30" height="4" rx="2" fill="#bb9aff"/>
+<text x="722" y="845" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">MCP tools</text>
+<text x="722" y="872" fill="#bb9aff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">Official SDK · local stdio</text>
+<text x="722" y="903" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Search knowledge · read excerpts</text>
+<text x="722" y="928" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Read approved decision history</text>
+<text x="722" y="953" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Create selected local ticket drafts</text>
+<rect x="1110" y="790" width="350" height="190" rx="18" fill="#162239" stroke="#43d9e8" stroke-opacity=".65" stroke-width="1.4" filter="url(#shadow)"/>
+<rect x="1132" y="812" width="30" height="4" rx="2" fill="#43d9e8"/>
+<text x="1132" y="845" fill="#f3f7ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="22" font-weight="650">PostgreSQL + pgvector</text>
+<text x="1132" y="872" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="550">One database · project isolation</text>
+<text x="1132" y="903" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Jobs, checkpoints and evidence</text>
+<text x="1132" y="928" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Snapshots, chunks and vectors</text>
+<text x="1132" y="953" fill="#c7d3e5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="400">Reviews, approved memory, tickets</text>
+<path d="M865 645 V790" fill="none" stroke="#bb9aff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)" marker-start="url(#purple)"/>
+<text x="880" y="705" fill="#bb9aff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400">tool calls</text>
+<path d="M1395 645 V790" fill="none" stroke="#43d9e8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#cyan)" marker-start="url(#cyan)"/>
+<text x="1150" y="707" fill="#43d9e8" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400">state + provenance</text>
+<path d="M730 645 V735 H345 V790" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#green)"/>
+<text x="380" y="726" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="14" font-weight="400">ingest / index jobs</text>
+<path d="M1030 885 H1110" fill="none" stroke="#bb9aff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)" marker-start="url(#purple)"/>
+<path d="M345 980 V1010 H1285 V980" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#green)"/>
+<text x="590" y="1035" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400">Persist immutable snapshots, exact locators and local embeddings</text>
+<rect x="60" y="1062" width="1400" height="43" rx="12" fill="#202d45"/>
+<text x="80" y="1089" fill="#ffbb70" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">APPROVAL BOUNDARY</text>
+<text x="255" y="1089" fill="#d1dcec" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="400">API → MCP checks the exact approved proposal before saving a local draft. Memory promotion is selected separately.</text>
+</svg>

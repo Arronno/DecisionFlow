@@ -53,6 +53,15 @@ API. The research worker retrieves project knowledge through local MCP stdio.
 Operator-approved memory and report review are available. GitHub Codespaces is
 optional. Exact installed versions are in [uv.lock](uv.lock).
 
+## Architecture
+
+![DecisionFlow architecture: Streamlit, FastAPI, durable LangGraph worker, optional Gemini, scoped MCP tools, local document embeddings, PostgreSQL/pgvector and the human review loop.](docs/images/architecture.svg)
+
+The API queues durable work; the worker gathers evidence and produces a report.
+Review pauses execution for the operator. Ticket creation and memory promotion
+require explicit selection and approval. Gemini calls are opt-in; embeddings and
+MCP stdio run locally. [Open the full-size diagram](docs/images/architecture.svg).
+
 ## Start locally
 
 With uv and Docker installed, run this from the repository:
